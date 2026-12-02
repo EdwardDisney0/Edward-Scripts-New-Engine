@@ -115,7 +115,7 @@ end
 
 local function endScale(old, font)
     imgui.GetIO().FontGlobalScale = old
-    if font then imgui.PushFont(font); imgui.PopFont() end
+    if font then imgui.PushFont(font, 14); imgui.PopFont() end
 end
 
 local function firstExisting(list)
@@ -1395,7 +1395,7 @@ function M.icon(dl, name, cx, cy, c, a, font)
     end
     if not faOk or not FA[name] then return false end
     local s = fa(FA[name])
-    imgui.PushFont(font or fontMid)
+    imgui.PushFont(font or fontMid, font == fontBig and 32 or 18)
     local ts = tsz(s)
     dl:AddText(imgui.ImVec2(cx - ts.x / 2, cy - ts.y / 2), colT(c, a or 1), s)
     imgui.PopFont()
@@ -1817,7 +1817,7 @@ function M.editUI(sw, sh)
         end
     end
     local gs = beginScale(fontS * math.max(0.9, math.min(1.6, sh / 600)))
-    imgui.PushFont(fontSmall)
+    imgui.PushFont(fontSmall, 14)
     if M.editing() and M.editPanel(sw, sh) then active = true end
     imgui.PopFont()
     endScale(gs, fontSmall)
@@ -1925,14 +1925,14 @@ function M.pageOverview()
     local status = locked and u8'ЛИМИТ - ждём конец КД' or (inWin and u8'ИДЁТ ПРОДАЖА' or u8'СВОБОДНО')
 
     if not M.on then
-        imgui.PushFont(fontMid)
+        imgui.PushFont(fontMid, 18)
         M.text(RED, u8'СКРИПТ ВЫКЛЮЧЕН')
         imgui.PopFont()
         M.wrap(GRAY, u8'Продажи не считаются, уведомления не идут. Меню доступно.')
         if M.btn(u8'Включить скрипт###pwron', Z(190), Z(34), GREEN) then M.setEnabled(true) end
         imgui.Spacing()
     end
-    imgui.PushFont(fontMid)
+    imgui.PushFont(fontMid, 18)
     M.text(acc, status)
     imgui.PopFont()
 
@@ -1952,8 +1952,8 @@ function M.pageOverview()
         dl:AddRectFilled(V(cx, cy), V(cx + cw, cy + ch), col(20, 23, 34), Z(12))
         dl:AddRect(V(cx, cy), V(cx + cw, cy + ch), colT(c[3], 0.28), Z(12), RC_ALL, Z(1.2))
         dl:AddText(V(cx + Z(14), cy + Z(10)), colT(GRAY), fit(c[1], cw - Z(20)))
-        imgui.PushFont(fontBig)
-        dl:AddText(V(cx + Z(14), cy + Z(28)), colT(c[3]), c[2])
+        imgui.PushFont(fontBig, 32)
+        dl:AddText(V(cx + Z(14), cy + Z(28)), colT(c[3]), fit(c[2], cw - Z(28)))
         imgui.PopFont()
     end
     imgui.Dummy(V(aw, ch * 2 + gp))
@@ -1963,7 +1963,7 @@ function M.pageOverview()
     local f = aw * math.min(sold / LIMIT, 1)
     if f > 1 then dl:AddRectFilled(V(bp.x, bp.y), V(bp.x + f, bp.y + Z(10)), colT(acc), Z(5)) end
     imgui.Dummy(V(aw, Z(14)))
-    M.text(GRAY, u8'Осталось продать до лимита: ' .. math.max(LIMIT - sold, 0))
+    M.wrap(GRAY, u8'Осталось продать до лимита: ' .. math.max(LIMIT - sold, 0))
 
     imgui.Spacing()
     local tn, tl, tv = trunkTotals()
@@ -1972,7 +1972,7 @@ function M.pageOverview()
     else
         M.text(DIM, u8'В багажниках бочек нет. Подробности - на вкладке "Машины".')
     end
-    M.text(GRAY, u8'За всё время: ' .. agg.all.n .. u8' бочек, ' .. fmtMoney(agg.all.money) .. u8' руб')
+    M.wrap(GRAY, u8'За всё время: ' .. agg.all.n .. u8' бочек, ' .. fmtMoney(agg.all.money) .. u8' руб')
     M.text(DIM, u8'Подробные логи - на вкладке "Логи".')
 end
 
@@ -2166,7 +2166,7 @@ function M.pageLogs()
         dl:AddRectFilled(V(cx, p0.y), V(cx + cw, p0.y + ch), col(20, 23, 34), Z(12))
         dl:AddRect(V(cx, p0.y), V(cx + cw, p0.y + ch), colT(c[4], 0.28), Z(12), RC_ALL, Z(1.2))
         dl:AddText(V(cx + Z(12), p0.y + Z(9)), colT(GRAY), fit(c[1], cw - Z(16)))
-        imgui.PushFont(fontMid)
+        imgui.PushFont(fontMid, 18)
         dl:AddText(V(cx + Z(12), p0.y + Z(28)), colT(c[4]), fit(c[2], cw - Z(16)))
         imgui.PopFont()
         dl:AddText(V(cx + Z(12), p0.y + Z(58)), colT(GOLD), fit(c[3], cw - Z(16)))
@@ -2386,7 +2386,7 @@ function M.sidebar()
         end
         local k  = (M.tab == i) and 1 or (0.55 * hv)
         local tc = col(lerp(150, 255, k), lerp(156, 255, k), lerp(178, 255, k))
-        imgui.PushFont(fontMid)
+        imgui.PushFont(fontMid, 18)
         local th = imgui.CalcTextSize(t[1]).y
         if faOk and M.tabIcons[i] then
             local ic  = fa(FA[M.tabIcons[i]])
@@ -2408,7 +2408,7 @@ function M.sidebar()
     imgui.SetCursorPosX(Z(10))
     M.text(DIM, u8'Продано')
     imgui.SetCursorPosX(Z(10))
-    imgui.PushFont(fontMid)
+    imgui.PushFont(fontMid, 18)
     M.text(acc, sold .. ' / ' .. LIMIT .. ((inWin or locked) and ('   ' .. fmtTime(left)) or ''))
     imgui.PopFont()
     local bp = imgui.GetCursorScreenPos()
@@ -2435,11 +2435,14 @@ function M.draw()
     if not M.icon(dl, 'OIL', p.x + Z(34), p.y + Z(32), GREEN, 1, fontMid) then
         dl:AddCircleFilled(V(p.x + Z(34), p.y + Z(32)), Z(5), colT(GREEN), 16)
     end
-    imgui.PushFont(fontMid)
+    imgui.PushFont(fontMid, 18)
     dl:AddText(V(p.x + Z(60), p.y + Z(21)), col(255, 255, 255), 'BarrelSell')
     local titleW = imgui.CalcTextSize('BarrelSell').x
     imgui.PopFont()
-    dl:AddText(V(p.x + math.max(Z(60) + titleW + Z(16), Z(190)), p.y + Z(25)), colT(DIM), u8'продажа нефти  |  by Edward')
+    local subtitleX = p.x + Z(60) + titleW + Z(16)
+    local subtitleW = math.max(0, p.x + MENU_W - Z(150) - subtitleX)
+    dl:AddText(V(subtitleX, p.y + Z(25)), colT(DIM),
+        fit(u8'продажа нефти  |  by Edward', subtitleW))
     dl:AddRectFilled(V(p.x + Z(18), p.y + Z(54)), V(p.x + MENU_W - Z(18), p.y + Z(55)), col(255, 255, 255, 0.06))
 
     local ex = p.x + MENU_W - Z(44)
@@ -2542,6 +2545,9 @@ imgui.OnInitialize(function()
         wd .. '/resource/fonts/arial.ttf',
         wd .. '/resource/fonts/regular.ttf',
         wd .. '/lib/EagleSans-Reg.ttf',
+        wd .. '/lib/mimgui/trebucbd.ttf',
+        wd .. '/mimgui/trebucbd.ttf',
+        'lib/mimgui/trebucbd.ttf',
         '/system/fonts/Roboto-Regular.ttf',
         '/system/fonts/RobotoStatic-Regular.ttf',
         '/system/fonts/NotoSans-Regular.ttf',
@@ -2550,14 +2556,24 @@ imgui.OnInitialize(function()
     local boldPath = firstExisting({
         wd .. '/resource/fonts/arialbd.ttf',
         wd .. '/resource/fonts/bold.ttf',
+        wd .. '/lib/mimgui/trebucbd.ttf',
+        wd .. '/mimgui/trebucbd.ttf',
+        'lib/mimgui/trebucbd.ttf',
         '/system/fonts/Roboto-Bold.ttf',
         '/system/fonts/RobotoStatic-Bold.ttf',
         '/system/fonts/NotoSans-Bold.ttf',
         '/system/fonts/DroidSans-Bold.ttf',
     }) or regPath
     local function addFont(path, size)
-        if path then return atlas:AddFontFromFileTTF(path, size, nil, ranges) end
-        return atlas:AddFontDefault()
+        local config = imgui.ImFontConfig()
+        config.SizePixels = size
+        if path then
+            local ok, font = pcall(function()
+                return atlas:AddFontFromFileTTF(path, size, config, ranges)
+            end)
+            if ok and font ~= nil and font ~= ffi.null then return font end
+        end
+        return atlas:AddFontDefault(config)
     end
     fontSmall = addFont(regPath, 14)
     mergeIcons(13)
@@ -2565,6 +2581,7 @@ imgui.OnInitialize(function()
     mergeIcons(17)
     fontBig   = addFont(boldPath, 32)
     mergeIcons(28)
+    io.FontDefault = fontSmall
     faOk = not faFail
 
     local st = imgui.GetStyle()
@@ -2641,7 +2658,7 @@ imgui.OnFrame(function() return M.open[0] or M.anim > 0 end, function(self)
     imgui.SetNextWindowSize(V(MENU_W, MENU_H), imgui.Cond.Always)
 
     local gs0 = beginScale(MS * fontS / L)
-    imgui.PushFont(fontSmall)
+    imgui.PushFont(fontSmall, 14)
     imgui.PushStyleVarFloat(imgui.StyleVar.Alpha, e)
     imgui.PushStyleVarFloat(imgui.StyleVar.WindowRounding, Z(20))
     imgui.PushStyleVarVec2(imgui.StyleVar.WindowPadding, V(Z(14), Z(14)))
@@ -2728,7 +2745,7 @@ imgui.OnFrame(function() return M.on and (show[0] or M.editable('hud')) end, fun
         dl:AddCircleFilled(V(p.x + 24, p.y + 24), dotR + 3, colT(acc, 0.18), 16)
         dl:AddCircleFilled(V(p.x + 24, p.y + 24), dotR, colT(acc), 16)
 
-        imgui.PushFont(fontSmall)
+        imgui.PushFont(fontSmall, 14)
         local status, scol
         if M.editable('hud') then status, scol = u8'ПЕРЕМЕЩЕНИЕ', BLUE
         elseif locked then    status, scol = u8'ЛИМИТ', RED
@@ -2745,7 +2762,7 @@ imgui.OnFrame(function() return M.on and (show[0] or M.editable('hud')) end, fun
         dl:AddText(V(px0 + 10, p.y + 24 - hSm / 2), colT(scol), status)
         imgui.PopFont()
 
-        imgui.PushFont(fontBig)
+        imgui.PushFont(fontBig, 32)
         local soldStr = tostring(sold)
         local ss = tsz(soldStr)
         dl:AddText(V(p.x + 20, p.y + 36), col(255, 255, 255), soldStr)
@@ -2755,11 +2772,11 @@ imgui.OnFrame(function() return M.on and (show[0] or M.editable('hud')) end, fun
             (inWin or locked) and colT(acc) or col(90, 96, 118), tStr)
         imgui.PopFont()
 
-        imgui.PushFont(fontMid)
+        imgui.PushFont(fontMid, 18)
         dl:AddText(V(p.x + 24 + ss.x, p.y + 50), col(110, 116, 138), '/' .. LIMIT)
         imgui.PopFont()
 
-        imgui.PushFont(fontSmall)
+        imgui.PushFont(fontSmall, 14)
         local lbl1 = u8'продано бочек'
         local lbl2 = locked and u8'до конца КД' or u8'до сброса лимита'
         if 20 + tsz(lbl1).x + 10 > W - 20 - tsz(lbl2).x then lbl2 = locked and u8'до конца' or u8'до сброса' end
@@ -2795,7 +2812,7 @@ imgui.OnFrame(function() return M.on and (show[0] or M.editable('hud')) end, fun
             end
         end
 
-        imgui.PushFont(fontSmall)
+        imgui.PushFont(fontSmall, 14)
         local money = u8'Выручка  ' .. fmtMoney(earned) .. u8' руб'
         local rest  = u8'Осталось  ' .. math.max(LIMIT - sold, 0)
         if 20 + tsz(money).x + 12 > W - 20 - tsz(rest).x then
@@ -2862,7 +2879,7 @@ imgui.OnFrame(function() return M.on end, function(self)
         dl:AddCircleFilled(V(cx, cy), BS / 2, col(14, 16, 25, 0.90 * e), 28)
         dl:AddCircle(V(cx, cy), BS / 2, colT(c, 0.8 * e), 28, 1.5)
         M.drawBarrel(dl, cx, cy, 26, c, e)
-        imgui.PushFont(fontSmall)
+        imgui.PushFont(fontSmall, 14)
         local label = run and u8'Стоп' or u8'Достать'
         dl:AddText(V(cx - tsz(label).x / 2, sy + BS + 4), colT(c, e), label)
         imgui.PopFont()
