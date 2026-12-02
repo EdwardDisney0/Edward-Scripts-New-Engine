@@ -1,12 +1,13 @@
 script_name('AutoBuyPawn Mobile')
 script_author('Edward')
-script_version('1.0')
+script_version('1.2-bmenu')
 
 require 'lib.moonloader'
 local imgui = require 'mimgui'
 local ffi = require 'ffi'
 local encoding = require 'encoding'
 local sampev = require 'lib.samp.events'
+local json = require 'dkjson'
 pcall(require, 'RakLua')
 
 encoding.default = 'CP1251'
@@ -24,8 +25,8 @@ local ROW, GAP, DAYS_ROW, BTN, HEAD
 local applyScale
 
 local DLG_LIST, DLG_SEARCH, DLG_PRICE, DLG_DAYS = 532, 539, 533, 538
-local CEF_IFACE, CEF_SELECT, MENU_ITEM = 84, 2, 25
-local MENU_TITLE = 'Изменить товары для выкупа'
+local CEF_OPEN = 'business.info.edit|0'
+local CEF_CLOSE = 'business.info.exitlist'
 local DIR = getWorkingDirectory() .. '/config/'
 local FILE = DIR .. 'AutoBuyPawn_mobile.lua'
 local DAYS_ITEMS = { [5131] = true }
@@ -154,22 +155,20 @@ local function selectionChanged()
     dirty = true
 end
 
-local function sendClick(a, b)
+local function sendCef(command)
     local bs = raknetNewBitStream()
     raknetBitStreamWriteInt8(bs, 220)
-    raknetBitStreamWriteInt8(bs, 63)
-    raknetBitStreamWriteInt8(bs, CEF_IFACE)
-    raknetBitStreamWriteInt32(bs, a)
-    raknetBitStreamWriteInt32(bs, b)
-    raknetBitStreamWriteInt16(bs, 0)
-    if raknetSendBitStreamEx then
-        raknetSendBitStreamEx(bs, 1, 7, 0)
-    else
-        raknetSendBitStream(bs)
-    end
+    raknetBitStreamWriteInt8(bs, 18)
+    raknetBitStreamWriteInt16(bs, #command)
+    raknetBitStreamWriteString(bs, command)
+    raknetBitStreamWriteInt32(bs, 0)
+    local ok, err = pcall(function()
+        if raknetSendBitStream then raknetSendBitStream(bs)
+        else raknetSendBitStreamEx(bs, 1, 7, 0) end
+    end)
     raknetDeleteBitStream(bs)
+    if not ok then error(err) end
 end
-
 local function respond(id, button, item, input)
     local delay = cfg.delay or 0
     if delay <= 0 then
@@ -207,26 +206,24 @@ local function stop(reason)
 end
 
 local function openBusinessMenu(nextMode, title)
-    st.mode, st.next, st.title = 'await', nextMode, title
-    st.ready, st.menuId = nil, nil
-    st.waitFrom, st.last = os.clock(), os.clock()
-    shown[0] = false
-    sampProcessChatInput('/bmenu')
-    msg('Выберите ломбард в меню бизнеса - дальше скрипт всё сделает сам')
-end
-
-local function startWork()
-    st.mode, st.ready = st.next, nil
+    st.mode, st.title = nextMode, title
     st.last = os.clock()
-    if not pcall(sendClick, st.menuId or MENU_ITEM, CEF_SELECT) then
+    shown[0] = false
+    if not pcall(sendCef, CEF_OPEN) then
         stop('Не удалось отправить пакет, операция отменена')
     end
 end
-
 local function startScan()
     if st.mode ~= 'idle' then return end
     st.page, st.found, st.tmp, st.seen = 0, 0, {}, {}
-    openBusinessMenu('scan', 'Загрузка списка товаров...')
+    st.mode, st.title = 'scan', 'Открытие списка бизнесов...'
+    st.last, st.businessPhase = os.clock(), 'list'
+    st.listReady, st.cur = false, nil
+    shown[0] = false
+    if not pcall(sampSendChat, '/bmenu') then
+        st.businessPhase = nil
+        stop('Не удалось отправить /bmenu')
+    end
 end
 
 local function finishScan()
@@ -275,6 +272,23 @@ local function finishPlace()
     msg(('Готово. Успешно: %d, ошибок: %d, пропущено: %d'):format(st.done, st.fail, st.skipped))
 end
 
+-- Advance only after the server confirms the price change.
+local function nextPlaceItem()
+    local cur = st.cur
+    if cur then
+        if cur.confirmed then st.done = st.done + 1 else st.fail = st.fail + 1 end
+    end
+    st.cur = table.remove(st.queue, 1)
+    st.listReady = false
+    if st.cur then
+        st.cur.tries = 0
+        respond(DLG_LIST, 1, 0)
+    else
+        finishPlace()
+        respond(DLG_LIST, 0, -1)
+        pcall(sendCef, CEF_CLOSE)
+    end
+end
 function sampev.onShowDialog(id, style, title, button1, button2, text)
     if st.mode == 'idle' then
         if st.closeUntil and id == DLG_LIST and os.clock() < st.closeUntil then
@@ -309,16 +323,10 @@ function sampev.onShowDialog(id, style, title, button1, button2, text)
             end
             return false
         elseif st.mode == 'place' then
-            if cur then
-                if cur.ok then st.done = st.done + 1 else st.fail = st.fail + 1 end
-            end
-            st.cur = table.remove(st.queue, 1)
-            if st.cur then
-                st.cur.tries = 0
-                respond(DLG_LIST, 1, 0)
+            if cur and cur.awaiting then
+                st.listReady = true
             else
-                finishPlace()
-                respond(DLG_LIST, 0, -1)
+                nextPlaceItem()
             end
             return false
         end
@@ -350,8 +358,8 @@ function sampev.onShowDialog(id, style, title, button1, button2, text)
             cur.ok = false
             respond(DLG_PRICE, 0, -1)
         elseif cur.sent or noColors(text):find('[' .. cur.id .. ']', 1, true) then
-            cur.ok = true
-            if byId[cur.id] then byId[cur.id].cur = cur.price end
+            cur.ok, cur.awaiting = true, true
+            st.listReady = false
             respond(DLG_PRICE, 1, -1, tostring(cur.price))
         else
             respond(DLG_PRICE, 0, -1)
@@ -365,44 +373,113 @@ local function readCef(bs)
         raknetBitStreamResetReadPointer(bs)
         raknetBitStreamIgnoreBits(bs, 8)
         local kind = raknetBitStreamReadInt8(bs)
-        if kind == 17 then
-            raknetBitStreamIgnoreBits(bs, 32)
-        elseif kind == 84 then
-            raknetBitStreamIgnoreBits(bs, 16)
-        else
-            return
-        end
+        if kind ~= 17 then return end
+        raknetBitStreamIgnoreBits(bs, 32)
         local len = raknetBitStreamReadInt16(bs)
         local enc = raknetBitStreamReadInt8(bs)
-        if enc ~= 0 then return raknetBitStreamDecodeString(bs, len + enc), kind end
+        if len <= 0 or len > 30000 or (enc ~= 0 and enc ~= 1) then return end
+        if enc == 1 then return raknetBitStreamDecodeString(bs, len + 1), kind end
         return raknetBitStreamReadString(bs, len), kind
     end)
     pcall(raknetBitStreamResetReadPointer, bs)
     if ok then return text, kind end
 end
 
+local function cefUtf8(text)
+    local i = 1
+    while i <= #text do
+        local b = text:byte(i)
+        local n = b < 128 and 1 or b >= 194 and b <= 223 and 2
+            or b >= 224 and b <= 239 and 3 or b >= 240 and b <= 244 and 4
+        if not n or i + n - 1 > #text then return u8(text) end
+        for offset = 1, n - 1 do
+            local tail = text:byte(i + offset)
+            if tail < 128 or tail > 191 then return u8(text) end
+        end
+        i = i + n
+    end
+    return text
+end
 local function onPacket(id, bs)
-    if id ~= 220 or (st.mode ~= 'await' and st.mode ~= 'place') then return end
+    if id ~= 220 or (st.mode ~= 'place' and st.mode ~= 'scan') then return end
     local text, kind = readCef(bs)
     if not text then return end
 
-    if st.mode == 'await' then
-        if kind == 84 and text:find('"items"', 1, true) then
-            local utf = u8(text)
-            if utf:find(MENU_TITLE, 1, true) then
-                st.menuId = tonumber(utf:match('"id"%s*:%s*(%d+)%s*,%s*"title"%s*:%s*"' .. MENU_TITLE .. '"'))
-                st.ready = st.ready or os.clock()
+    if st.mode == 'scan' and st.businessPhase then
+        local payload = text:match('`(%[.*%])`') or text:match("'(%[.*%])'")
+            or text:match('JSON%.stringify%((%[.*%])%)')
+        local data = payload and json.decode(payload)
+        if type(data) ~= 'table' then return end
+        if st.businessPhase == 'list' and text:find('event.business.list.pushItems', 1, true) then
+            local pawns = {}
+            for _, business in ipairs(type(data[1]) == 'table' and data[1] or {}) do
+                if type(business) == 'table' and business.type == 'pawn-shop'
+                    and tonumber(business.id) then pawns[#pawns + 1] = business end
             end
+            if #pawns == 1 then
+                st.businessPhase, st.last = 'information', os.clock()
+                if not pcall(sendCef, 'business.list.select|' .. tostring(pawns[1].id)) then
+                    st.businessPhase = nil
+                    stop('Не удалось выбрать ломбард')
+                end
+            else
+                st.businessPhase, st.last = 'information', os.clock()
+                msg('Выберите нужный ломбард в списке бизнесов.')
+            end
+        elseif st.businessPhase == 'information'
+            and text:find('event.business.info.initializeBusinessInformation', 1, true) then
+            if type(data[1]) == 'table' and data[1].type == 'pawn-shop' then
+                st.businessPhase, st.last = 'details', os.clock()
+            else
+                st.businessPhase = nil
+                stop('Выбранный бизнес не является ломбардом')
+            end
+        elseif st.businessPhase == 'details'
+            and text:find('event.business.info.setDetailsGroupData', 1, true)
+            and type(data[1]) == 'table' and tostring(data[1].id) == '0' then
+            st.businessPhase, st.last = nil, os.clock()
+            st.title = 'Загрузка списка товаров...'
+            if not pcall(sendCef, CEF_OPEN) then stop('Не удалось открыть скупку') end
         end
         return
     end
-
     if kind ~= 17 or not text:find('cef.addNotification', 1, true) then return end
-    if not text:find('"type"%s*:%s*"error"') then return end
-    local desc = text:match('"description"%s*:%s*"(.-)"')
-    st.err = ('Остановлено: %s (выставлено %d из %d)'):format(desc and u8(desc) or 'неизвестная ошибка', st.done, st.total)
-    st.mode, st.cur, st.queue = 'idle', nil, {}
-    st.closeUntil = os.clock() + 3
+    local payload = text:match('JSON%.stringify%((%[.*%])%)')
+        or text:match('`(%[.*%])`') or text:match("'(%[.*%])'")
+    local notices = payload and json.decode(payload)
+    if type(notices) ~= 'table' then return end
+    for _, notice in ipairs(notices) do
+        local desc = type(notice) == 'table' and notice.description
+        if type(desc) == 'string' then
+            desc = cefUtf8(desc)
+            if notice.type == 'error' then
+                st.err = ('Остановлено: %s (выставлено %d из %d)'):format(desc, st.done, st.total)
+                st.mode, st.cur, st.queue = 'idle', nil, {}
+                st.closeUntil = os.clock() + 3
+                return
+            end
+            local cur = st.cur
+            local item, amount = desc:match('Вы изменили стоимость предмета (.-) на (%d+) руб%.')
+            if cur and cur.awaiting and notice.type == 'information'
+                and item == cur.name and tonumber(amount) == cur.price then
+                cur.awaiting, cur.confirmed = false, true
+                st.last = os.clock()
+                if byId[cur.id] then byId[cur.id].cur = cur.price; dirty = true end
+                if st.listReady then
+                    nextPlaceItem()
+                elseif #st.queue == 0 then
+                    st.done = st.done + 1
+                    st.cur = nil
+                    finishPlace()
+                    st.closeUntil = os.clock() + 3
+                    pcall(sendCef, CEF_CLOSE)
+                elseif not pcall(sendCef, CEF_OPEN) then
+                    stop('Не удалось повторно открыть список скупки')
+                end
+                return
+            end
+        end
+    end
 end
 
 if not pcall(addEventHandler, 'onReceivePacket', onPacket) then
@@ -1360,9 +1437,7 @@ local function paneBusy(w, h)
     imgui.PopFont()
     imgui.Dummy(V2(0, d(6)))
     local frac
-    if st.mode == 'await' then
-        centered('Откройте ломбард в меню бизнеса (/bmenu) и выберите его', dim)
-    elseif st.mode == 'scan' then
+    if st.mode == 'scan' then
         centered('Страница: ' .. st.page .. '  |  найдено товаров: ' .. st.found, dim)
     else
         centered('Выполнено: ' .. (st.done + st.fail) .. ' из ' .. st.total .. '  |  ошибок: ' .. st.fail, dim)
@@ -1430,9 +1505,9 @@ local function tabMain(w, h)
 end
 
 local STEPS = {
-    'Откройте меню командой /skup и нажмите кнопку обновления рядом с поиском. Скрипт отправит /bmenu - выберите нужный ломбард в меню бизнеса, дальше он сам пролистает все страницы скупки и соберёт список товаров.',
+    'Откройте меню командой /skup и нажмите кнопку обновления рядом с поиском. В открытом меню нужного ломбарда скрипт сам перейдёт к товарам для выкупа, пролистает страницы и соберёт список товаров.',
     'Нажмите на товар слева, чтобы добавить его. Цену скупки меняйте справа: нажмите на цену и введите число.',
-    '"Выставить всё" - скрипт откроет /bmenu (выберите ломбард) и сам введёт ID и цену для каждого выбранного товара. Если у вас несколько ломбардов - выбирайте нужный.',
+    '"Выставить всё" - в открытом меню нужного ломбарда скрипт перейдёт к товарам для выкупа и введёт ID и цену для каждого выбранного товара.',
     '"Снять всё" - так же, но ставит цену 0 для всех товаров, которые сейчас скупаются.',
     'Можно создать несколько конфигов (вкладка "Настройки") и быстро переключаться между ними в верхней панели.',
     'Если сервер не отвечает 10 секунд - операция сама отменяется. Кнопка "Отмена" останавливает её сразу.',
@@ -1646,7 +1721,7 @@ local function drawHeader(w)
 
     local label, col = 'Онлайн', green
     if st.mode ~= 'idle' then
-        label = st.mode == 'await' and 'Ожидание' or (st.mode == 'scan' and 'Загрузка' or 'Работает')
+        label = st.mode == 'scan' and 'Загрузка' or 'Работает'
         col = V4(1, 0.7, 0.2, 1)
     end
     local pw = d(46) + imgui.CalcTextSize(label).x
@@ -1827,13 +1902,7 @@ function main()
             msg(st.err)
             st.err = nil
         end
-        if st.mode == 'await' then
-            if st.ready and os.clock() - st.ready > 0.4 then
-                startWork()
-            elseif os.clock() - st.waitFrom > 60 then
-                stop('Ломбард не выбран за 60 секунд, операция отменена')
-            end
-        elseif st.mode ~= 'idle' and os.clock() - st.last > 10 then
+        if st.mode ~= 'idle' and os.clock() - st.last > 10 then
             stop('Сервер не ответил, операция остановлена')
         end
         if dirty and os.clock() - lastSave > 1.5 then save() end

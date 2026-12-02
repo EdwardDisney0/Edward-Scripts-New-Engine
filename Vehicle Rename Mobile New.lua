@@ -1,43 +1,44 @@
 script_name('Vehicle Rename Mobile')
 script_author('Edward')
-script_version('2.0')
+script_version('3.1-translit')
 
 require 'lib.moonloader'
-local imgui = require 'mimgui'
-local ffi = require 'ffi'
+local okEvents, sampev = pcall(require, 'samp.events')
+if not okEvents then sampev = require 'lib.samp.events' end
 local encoding = require 'encoding'
+local json = require 'dkjson'
 pcall(require, 'RakLua')
 
 encoding.default = 'CP1251'
 local u8 = encoding.UTF8
-local new, str = imgui.new, ffi.string
-local V2, V4 = imgui.ImVec2, imgui.ImVec4
+
 local min, max, floor, abs = math.min, math.max, math.floor, math.abs
 
-local DPI = max(1, min(tonumber(MONET_DPI_SCALE) or 2.5, 4))
-local function d(v) return floor(v * DPI + 0.5) end
-
-local IFACE = 91
+local CEF_PACKET = 220
+local CEF_EXECUTE = 17
+local CEF_ACTION = 18
 local TOLERANCE = 350
-local CONFIG = getWorkingDirectory() .. '/config/VehicleRename_mobile.tsv'
+local CONFIG = getWorkingDirectory() .. '/config/VehicleRename_mobile.json'
+local LEGACY_CONFIG = getWorkingDirectory() .. '/config/VehicleRename_mobile.tsv'
+local configWritable = true
 
 local cars, assignRec, listItems = {}, {}, {}
-local mine = {}
+local replaying = false
 local enabled = true
 local menuOpen, inDetail = false, false
 local cur
+local pendingIdx, pendingAt = nil, 0
+local selectVehicle
 local dirty = false
-local stats = { tooBig = 0, trimmed = 0 }
-local panel = new.bool(false)
-local input = new.char[128]()
-local focusFrames = 0
-local lingerUntil = 0
-
+local stats = { tooBig = 0 }
+local RENAME_ACTION = '__vr_rename_local'
+local RENAME_DIALOG = 32691
+local editor = {requested = false, active = false, vehicle = nil, response = nil}
 local function msg(text)
     sampAddChatMessage('{D2772C}[VehRename] {FFFFFF}' .. u8:decode(text), -1)
 end
 
-local function encodeName(s)
+local function encodeName(s, cp1251)
     local out = {}
     for ch in s:gmatch('[\1-\127\194-\244][\128-\191]*') do
         local n, cp = #ch, nil
@@ -46,74 +47,192 @@ local function encodeName(s)
         elseif n == 2 then
             cp = (ch:byte(1) - 192) * 64 + (ch:byte(2) - 128)
         elseif n == 3 then
-            cp = (ch:byte(1) - 224) * 4096 + (ch:byte(2) - 128) * 64 + (ch:byte(3) - 128)
+            cp = (ch:byte(1) - 224) * 4096
+                + (ch:byte(2) - 128) * 64 + (ch:byte(3) - 128)
         else
-            cp = (ch:byte(1) - 240) * 262144 + (ch:byte(2) - 128) * 4096 + (ch:byte(3) - 128) * 64 + (ch:byte(4) - 128)
+            cp = (ch:byte(1) - 240) * 262144 + (ch:byte(2) - 128) * 4096
+                + (ch:byte(3) - 128) * 64 + (ch:byte(4) - 128)
         end
         if cp < 128 then
             out[#out + 1] = ch
-        elseif cp >= 0x410 and cp <= 0x44F then
+        elseif cp1251 and cp >= 0x410 and cp <= 0x44F then
             out[#out + 1] = string.char(cp - 0x410 + 0xC0)
-        elseif cp == 0x401 then
-            out[#out + 1] = '\168'
-        elseif cp == 0x451 then
-            out[#out + 1] = '\184'
+        elseif cp1251 and cp == 0x401 then
+            out[#out + 1] = string.char(0xA8)
+        elseif cp1251 and cp == 0x451 then
+            out[#out + 1] = string.char(0xB8)
+        elseif cp1251 and cp == 0x2116 then
+            out[#out + 1] = string.char(0xB9)
         elseif cp < 0x10000 then
             out[#out + 1] = ('\\u%04x'):format(cp)
         else
             cp = cp - 0x10000
-            out[#out + 1] = ('\\u%04x\\u%04x'):format(0xD800 + floor(cp / 1024), 0xDC00 + cp % 1024)
+            out[#out + 1] = ('\\u%04x\\u%04x'):format(
+                0xD800 + floor(cp / 1024), 0xDC00 + cp % 1024)
         end
     end
     return table.concat(out)
 end
 
-local function toUtf8(s)
-    local rest = s:gsub('[\194-\223][\128-\191]', ''):gsub('[\224-\239][\128-\191][\128-\191]', ''):gsub('[\240-\244][\128-\191][\128-\191][\128-\191]', '')
-    if rest:find('[\128-\255]') then return u8(s) end
-    return s
+local function isUtf8(s)
+    local i = 1
+    while i <= #s do
+        local first = s:byte(i)
+        local count = 1
+        if first >= 0xC2 and first <= 0xDF then count = 2
+        elseif first >= 0xE0 and first <= 0xEF then count = 3
+        elseif first >= 0xF0 and first <= 0xF4 then count = 4
+        elseif first >= 0x80 then return false end
+        if i + count - 1 > #s then return false end
+        for offset = 1, count - 1 do
+            local byte = s:byte(i + offset)
+            if byte < 0x80 or byte > 0xBF then return false end
+        end
+        i = i + count
+    end
+    return true
 end
 
+local function toUtf8(s)
+    if not isUtf8(s) then return u8(s) end
+    local ok, back = pcall(function() return u8:decode(s) end)
+    if ok and type(back) == 'string' and back ~= s and back:find('[%z\128-\255]') and isUtf8(back) then return back end
+    return s
+end
 local function clean(s)
     s = s:gsub('[\1-\31\127`\\"$]', '')
     return (s:gsub('^%s+', ''):gsub('%s+$', ''))
 end
 
-local function loadConfig()
-    local f = io.open(CONFIG, 'rb')
+local lowerRu = {'а','б','в','г','д','е','ё','ж','з','и','й','к','л','м','н','о','п','р','с','т','у','ф','х','ц','ч','ш','щ','ъ','ы','ь','э','ю','я'}
+local upperRu = {'А','Б','В','Г','Д','Е','Ё','Ж','З','И','Й','К','Л','М','Н','О','П','Р','С','Т','У','Ф','Х','Ц','Ч','Ш','Щ','Ъ','Ы','Ь','Э','Ю','Я'}
+local latinRu = {'a','b','v','g','d','e','yo','zh','z','i','y','k','l','m','n','o','p','r','s','t','u','f','kh','ts','ch','sh','shch','','y','','e','yu','ya'}
+local translit = {}
+for i, letter in ipairs(lowerRu) do
+    translit[letter] = {text = latinRu[i], upper = false}
+    translit[upperRu[i]] = {text = latinRu[i], upper = true}
+end
+
+local function latinName(value)
+    local text = clean(toUtf8(value or ''))
+    return (text:gsub('[\128-\255]+', function(word)
+        local mixedCase = false
+        for _, letter in ipairs(lowerRu) do
+            if word:find(letter, 1, true) then mixedCase = true break end
+        end
+        local out = {}
+        for char in word:gmatch('[\194-\244][\128-\191]*') do
+            local replacement = translit[char]
+            if replacement then
+                local latin = replacement.text
+                if replacement.upper then
+                    latin = mixedCase and latin:gsub('^%l', string.upper) or latin:upper()
+                end
+                out[#out + 1] = latin
+            end
+        end
+        return table.concat(out)
+    end))
+end
+
+local function loadLegacyConfig()
+    local f = io.open(LEGACY_CONFIG, 'rb')
     if not f then return end
     local data = f:read('*a') or ''
     f:close()
     if data:sub(1, 3) == '\239\187\191' then data = data:sub(4) end
     for line in (data .. '\n'):gmatch('(.-)\r?\n') do
-        local uid, sys, rating, rating0, idx, hint, title, name = line:match('^car3\t(%d+)\t(%d+)\t(%d+)\t(%d+)\t(%d+)\t(%d*)\t(.-)\t(.*)$')
+        local uid, sys, rating, rating0, idx, hint, title, name = line:match(
+            '^car3\t(%d+)\t(%d+)\t(%d+)\t(%d+)\t(%d+)\t(%d*)\t(.-)\t(.*)$')
+        name = name and latinName(name)
         if uid and name ~= '' then
             cars[uid] = {
-                name = name, sys = sys, rating = tonumber(rating), idx = tonumber(idx), title = title,
-                rating0 = tonumber(rating0) ~= 0 and tonumber(rating0) or nil, hint = hint ~= '' and hint or nil,
+                name = name,
+                sys = sys,
+                rating = tonumber(rating),
+                idx = tonumber(idx),
+                title = toUtf8(title),
+                rating0 = tonumber(rating0) ~= 0 and tonumber(rating0) or nil,
+                hint = hint ~= '' and hint or nil,
             }
         end
     end
 end
 
-local function saveConfig()
-    createDirectory(getWorkingDirectory() .. '/config')
-    local f = io.open(CONFIG, 'w')
-    if not f then
-        msg('Не удалось сохранить список: ' .. CONFIG)
-        return
-    end
-    f:write('\239\187\191')
-    for uid, c in pairs(cars) do
-        if c.sys then
-            f:write('car3\t', uid, '\t', c.sys, '\t', tostring(c.rating or 0), '\t', tostring(c.rating0 or 0), '\t',
-                tostring(c.idx or 0), '\t', tostring(c.hint or ''), '\t', (c.title or ''):gsub('[\t\r\n]', ' '), '\t', c.name, '\n')
-        end
-    end
+local function readConfigText(path)
+    local f = io.open(path, 'rb')
+    if not f then return end
+    local data = f:read('*a') or ''
     f:close()
-    dirty = false
+    if data:sub(1, 3) == string.char(239, 187, 191) then data = data:sub(4) end
+    return data
 end
 
+local function loadConfig()
+    local data = readConfigText(CONFIG)
+    if not data then data = readConfigText(CONFIG .. '.bak') end
+    if data then
+        local decoded, _, err = json.decode(data, 1, json.null)
+        if err or type(decoded) ~= 'table' or type(decoded.cars) ~= 'table' then
+            configWritable = false
+            msg('Ошибка JSON-конфига: ' .. tostring(err or 'ожидается объект cars'))
+            return
+        end
+        for uid, record in pairs(decoded.cars) do
+            if tostring(uid):match('^%d+$') and type(record) == 'table'
+               and type(record.name) == 'string' and tonumber(record.sys) then
+                local name = latinName(record.name)
+                if name ~= '' then
+                    cars[tostring(uid)] = {
+                        name = name, sys = tostring(record.sys),
+                        title = toUtf8(tostring(record.title or '')), idx = tonumber(record.idx) or 0,
+                        rating = tonumber(record.rating), rating0 = tonumber(record.rating0),
+                        hint = record.hint and tostring(record.hint) or nil,
+                    }
+                end
+            end
+        end
+    end
+    if not next(cars) then loadLegacyConfig() end
+    dirty = true
+end
+
+local function saveConfig()
+    if not configWritable then return false end
+    createDirectory(getWorkingDirectory() .. '/config')
+    local records = setmetatable({}, {__jsontype = 'object'})
+    for uid, record in pairs(cars) do records[tostring(uid)] = record end
+    local data, err = json.encode({version = 1, cars = records}, {indent = true})
+    if not data then msg('Не удалось подготовить JSON: ' .. tostring(err)); return false end
+    local temp = CONFIG .. '.tmp'
+    local f = io.open(temp, 'wb')
+    if not f then msg('Не удалось записать: ' .. temp); return false end
+    local written = f:write(data)
+    local closed = f:close()
+    if not written or not closed then
+        os.remove(temp)
+        msg('Не удалось полностью записать JSON-конфиг')
+        return false
+    end
+    local hadOriginal = readConfigText(CONFIG) ~= nil
+    if hadOriginal then
+        os.remove(CONFIG .. '.bak')
+        local moved, moveError = os.rename(CONFIG, CONFIG .. '.bak')
+        if not moved then
+            os.remove(temp)
+            msg('Не удалось сохранить резервную копию: ' .. tostring(moveError))
+            return false
+        end
+    end
+    local saved, saveError = os.rename(temp, CONFIG)
+    if not saved then
+        if hadOriginal then os.rename(CONFIG .. '.bak', CONFIG) end
+        msg('Не удалось сохранить JSON-конфиг: ' .. tostring(saveError))
+        return false
+    end
+    dirty = false
+    return true
+end
 local function nextUid()
     local top = 1000
     for k in pairs(cars) do
@@ -123,48 +242,53 @@ local function nextUid()
     return tostring(top)
 end
 
-local function stringEnd(s, from)
-    while true do
-        local q = s:find('["\\]', from)
-        if not q then return end
-        if s:sub(q, q) == '"' then return q end
-        from = q + 2
+local function normalizeJson(value)
+    if type(value) == 'string' then return toUtf8(value) end
+    if type(value) == 'table' then
+        for key, child in pairs(value) do value[key] = normalizeJson(child) end
     end
+    return value
 end
 
-local ITEM = '{%s*"id"%s*:%s*%d+%s*,%s*"title"%s*:%s*"'
+local function readPayload(payload)
+    local data, _, err = json.decode(payload, 1, json.null)
+    if err or type(data) ~= 'table' then error('Не удалось разобрать данные транспорта: ' .. tostring(err)) end
+    return normalizeJson(data)
+end
 
-local function eachItem(text, fn)
-    local pos = 1
-    while true do
-        local start = text:find(ITEM, pos)
-        if not start then return end
-        local _, stop = text:find('^%b{}', start)
-        if not stop then return end
-        local obj = text:sub(start, stop)
-        if obj:find('"sysName"', 1, true) then
-            local idx, from = obj:match('^{%s*"id"%s*:%s*(%d+)%s*,%s*"title"%s*:%s*"()')
-            local last = stringEnd(obj, from)
-            if last then fn(start, stop, obj, tonumber(idx), from, last) end
+local function writePayload(data)
+    return encodeName(assert(json.encode(data)))
+end
+
+local function listData(payload)
+    local data = readPayload(payload)
+    local items = data[1]
+    if type(items) ~= 'table' then return data, {} end
+    if items.id ~= nil then items = data end
+    return data, items
+end
+
+local function parseItems(payload)
+    local _, items = listData(payload)
+    local count = 0
+    for _, item in ipairs(items) do
+        local idx = tonumber(item.id)
+        if idx and item.sysName ~= nil then
+            local dbId
+            for _, label in ipairs(item.labels or {}) do
+                if label.icon == 'icon-id' then dbId = tostring(label.title):match('^(%d+)$') end
+            end
+            listItems[idx] = {
+                idx = idx, title = tostring(item.title or ''), raw = tostring(item.title or ''),
+                sys = tostring(item.sysName), status = tostring(item.status or ''),
+                rating = tonumber(item.rarityLevel) or 0, dbId = dbId,
+            }
+            count = count + 1
         end
-        pos = stop + 1
     end
+    stats.listCount = count
+    stats.listPackets = (stats.listPackets or 0) + 1
 end
-
-local function parseItems(text)
-    eachItem(text, function(_, _, obj, idx, from, last)
-        local labels = obj:match('"labels"%s*:%s*(%b[])') or ''
-        local raw = obj:sub(from, last - 1)
-        listItems[idx] = {
-            idx = idx, raw = raw, title = u8(raw),
-            sys = obj:match('"sysName"%s*:%s*"?(%d+)'),
-            status = obj:match('"status"%s*:%s*"([^"]*)"') or '',
-            rating = tonumber(obj:match('"rarityLevel"%s*:%s*(%d+)')) or 0,
-            dbId = labels:match('"title"%s*:%s*"(%d+)"%s*,%s*"icon"%s*:%s*"icon%-id"'),
-        }
-    end)
-end
-
 local function ratingGap(item, rec)
     local gap = rec.rating and abs(item.rating - rec.rating) or 0
     if rec.rating0 then gap = min(gap, abs(item.rating - rec.rating0)) end
@@ -174,10 +298,10 @@ end
 local function computeAssign()
     local assign, owner = {}, {}
     local groups, records = {}, {}
-    for _, it in pairs(listItems) do
-        if it.sys then
-            groups[it.sys] = groups[it.sys] or {}
-            table.insert(groups[it.sys], it)
+    for _, item in pairs(listItems) do
+        if item.sys then
+            groups[item.sys] = groups[item.sys] or {}
+            table.insert(groups[item.sys], item)
         end
     end
     for uid, rec in pairs(cars) do
@@ -191,13 +315,15 @@ local function computeAssign()
         local recs = records[sys]
         if recs then
             local pairsList = {}
-            for _, it in ipairs(items) do
-                for _, e in ipairs(recs) do
+            for _, item in ipairs(items) do
+                for _, saved in ipairs(recs) do
                     pairsList[#pairsList + 1] = {
-                        it = it, e = e, gap = ratingGap(it, e.rec),
-                        same = not e.rec.title or e.rec.title == '' or e.rec.title == it.title,
-                        hint = (it.dbId and it.dbId == e.rec.hint) and 0 or 1,
-                        near = abs(it.idx - (e.rec.idx or it.idx)),
+                        item = item,
+                        saved = saved,
+                        gap = ratingGap(item, saved.rec),
+
+                        hint = (item.dbId and item.dbId == saved.rec.hint) and 0 or 1,
+                        near = abs(item.idx - (saved.rec.idx or item.idx)),
                     }
                 end
             end
@@ -205,24 +331,35 @@ local function computeAssign()
                 if a.gap ~= b.gap then return a.gap < b.gap end
                 if a.hint ~= b.hint then return a.hint < b.hint end
                 if a.near ~= b.near then return a.near < b.near end
-                return a.it.idx < b.it.idx
+                return a.item.idx < b.item.idx
             end)
+
             local single = #items == 1 and #recs == 1
             local usedItem, usedRec = {}, {}
-            for _, p in ipairs(pairsList) do
-                if not usedItem[p.it.idx] and not usedRec[p.e.uid] and p.same and (single or p.gap <= TOLERANCE) then
-                    usedItem[p.it.idx], usedRec[p.e.uid] = true, true
-                    local it, rec = p.it, p.e.rec
-                    assign[it.idx], owner[it.idx] = rec.name, p.e.uid
-                    local before = table.concat({ rec.rating or 0, rec.rating0 or 0, tostring(rec.hint), tostring(rec.idx), tostring(rec.title) }, '|')
-                    if it.status == 'loaded' then
-                        rec.rating, rec.hint = it.rating, it.dbId
+            for _, match in ipairs(pairsList) do
+                local item, saved = match.item, match.saved
+                if not usedItem[item.idx] and not usedRec[saved.uid]
+                    and (single or match.gap <= TOLERANCE) then
+                    usedItem[item.idx], usedRec[saved.uid] = true, true
+                    local rec = saved.rec
+                    assign[item.idx], owner[item.idx] = rec.name, saved.uid
+
+                    local before = table.concat({
+                        rec.rating or 0, rec.rating0 or 0, tostring(rec.hint),
+                        tostring(rec.idx), tostring(rec.title),
+                    }, '|')
+                    if item.status == 'loaded' then
+                        rec.rating, rec.hint = item.rating, item.dbId
                     else
-                        rec.rating0, rec.hint = it.rating, nil
+                        rec.rating0, rec.hint = item.rating, nil
                     end
-                    rec.rating, rec.rating0 = rec.rating or it.rating, rec.rating0 or it.rating
-                    rec.idx, rec.title = it.idx, it.title
-                    local after = table.concat({ rec.rating or 0, rec.rating0 or 0, tostring(rec.hint), tostring(rec.idx), tostring(rec.title) }, '|')
+                    rec.rating = rec.rating or item.rating
+                    rec.rating0 = rec.rating0 or item.rating
+                    rec.idx, rec.title = item.idx, item.title
+                    local after = table.concat({
+                        rec.rating or 0, rec.rating0 or 0, tostring(rec.hint),
+                        tostring(rec.idx), tostring(rec.title),
+                    }, '|')
                     if before ~= after then dirty = true end
                 end
             end
@@ -233,291 +370,351 @@ local function computeAssign()
     return assign
 end
 
-local function patchChunk(text, assign)
-    local parts, pos, changed = {}, 1, false
-    eachItem(text, function(start, stop, obj, idx, from, last)
-        local name = assign[idx]
-        parts[#parts + 1] = text:sub(pos, start - 1)
-        if name then
-            parts[#parts + 1] = obj:sub(1, from - 1) .. encodeName(name) .. obj:sub(last)
-            changed = true
-        else
-            parts[#parts + 1] = obj
-        end
-        pos = stop + 1
-    end)
-    parts[#parts + 1] = text:sub(pos)
-    if changed then return table.concat(parts) end
-end
-
-local function replacePlain(text, old, new)
-    local out, pos, found = {}, 1, false
+local function fieldSpan(payload, start, wanted)
+    local pos = start + 1
     while true do
-        local a, b = text:find(old, pos, true)
-        if not a then break end
-        out[#out + 1] = text:sub(pos, a - 1)
-        out[#out + 1] = new
-        pos, found = b + 1, true
+        pos = payload:find('[^%s,]', pos)
+        if not pos or payload:sub(pos, pos) == '}' then return end
+        local key, nextPos, err = json.decode(payload, pos)
+        if err or type(key) ~= 'string' then return end
+        local colon = payload:find('[^%s]', nextPos)
+        if not colon or payload:sub(colon, colon) ~= ':' then return end
+        local first = payload:find('[^%s]', colon + 1)
+        local _, last, valueErr = json.decode(payload, first, json.null)
+        if valueErr then return end
+        if key == wanted then return first, last end
+        pos = last
     end
-    out[#out + 1] = text:sub(pos)
-    return table.concat(out), found
 end
 
-local canEmulate = type(raknetEmulPacketReceiveBitStream) == 'function'
-
-local function emit(iface, sub, text)
-    local pack = #text > 1024
-    local mark = mine[text] or { count = 0 }
-    mark.count, mark.time = mark.count + 1, os.clock()
-    mine[text] = mark
-    local bs = raknetNewBitStream()
-    raknetBitStreamWriteInt8(bs, 84)
-    raknetBitStreamWriteInt8(bs, iface)
-    raknetBitStreamWriteInt8(bs, sub)
-    raknetBitStreamWriteInt16(bs, #text)
-    if pack then
-        raknetBitStreamWriteInt8(bs, 1)
-        raknetBitStreamEncodeString(bs, text)
-    else
-        raknetBitStreamWriteInt8(bs, 0)
-        raknetBitStreamWriteString(bs, text)
-    end
-    raknetEmulPacketReceiveBitStream(220, bs)
-    raknetDeleteBitStream(bs)
+local function utf8Length(text)
+    return select(2, text:gsub('[^\128-\191]', ''))
 end
 
-local function rewriteInPlace(bs, packet, text)
-    if 7 + #text <= packet.total then
-        raknetBitStreamSetWriteOffset(bs, 32)
-        raknetBitStreamWriteInt16(bs, #text)
-        raknetBitStreamWriteInt8(bs, 0)
-        raknetBitStreamWriteString(bs, text)
-        return true
+local function displayName(name, limit)
+    if not limit or utf8Length(name) <= limit then return name end
+    local pos, count = 1, 0
+    while pos <= #name and count < limit do
+        local byte = name:byte(pos)
+        pos = pos + (byte >= 240 and 4 or byte >= 224 and 3 or byte >= 192 and 2 or 1)
+        count = count + 1
     end
-    local tmp = raknetNewBitStream()
-    raknetBitStreamWriteInt8(tmp, 220)
-    raknetBitStreamWriteInt8(tmp, 84)
-    raknetBitStreamWriteInt8(tmp, packet.iface)
-    raknetBitStreamWriteInt8(tmp, packet.sub)
-    raknetBitStreamWriteInt16(tmp, #text)
-    raknetBitStreamWriteInt8(tmp, 1)
-    raknetBitStreamEncodeString(tmp, text)
-    local size = raknetBitStreamGetNumberOfBytesUsed(tmp)
-    local fits = size <= packet.total
-    if fits then
-        raknetBitStreamSetWriteOffset(bs, 32)
-        raknetBitStreamWriteBuffer(bs, raknetBitStreamGetDataPtr(tmp) + 4, size - 4)
-    end
-    raknetDeleteBitStream(tmp)
-    return fits
+    return name:sub(1, pos - 1) .. '...'
 end
 
-local function readPacket(bs)
-    local total = raknetBitStreamGetNumberOfBytesUsed(bs)
-    if not total or total < 3 then return end
-    local ptr = raknetBitStreamGetDataPtr(bs)
-    if not ptr or ptr == 0 then return end
-    local p = ffi.cast('const uint8_t*', ffi.cast('uintptr_t', ptr))
-    local packet = { kind = p[1], iface = p[2], total = total }
-    if packet.kind == 62 then
-        packet.opened = p[3] >= 128
-    elseif packet.kind == 63 and total >= 11 then
-        packet.a = p[3] + p[4] * 256 + p[5] * 65536 + p[6] * 16777216
-        packet.b = p[7] + p[8] * 256 + p[9] * 65536 + p[10] * 16777216
-    elseif packet.kind == 84 and total >= 7 then
-        packet.sub = p[3]
-        local len, enc = p[4] + p[5] * 256, p[6]
-        if enc == 0 then
-            if total >= 7 + len then packet.text = ffi.string(p + 7, len) end
+local function patchChunk(payload, assign, limit)
+    local parts, pos, search = {}, 1, 1
+    stats.listMatched, stats.listPatched = 0, 0
+    while true do
+        local first = payload:find('{', search, true)
+        if not first then break end
+        local item, last, err = json.decode(payload, first, json.null)
+        if err or type(item) ~= 'table' then break end
+        search = last
+        local name = item.sysName and assign[tonumber(item.id)]
+        if name then
+            stats.listMatched = stats.listMatched + 1
+            local from, to = fieldSpan(payload, first, 'title')
+            if from then
+                parts[#parts + 1] = payload:sub(pos, from - 1)
+                local encoded = assert(json.encode(displayName(name, limit)))
+                if not isUtf8(payload) then encoded = encodeName(encoded, true) end
+                parts[#parts + 1] = encoded
+                pos = to
+                stats.listPatched = stats.listPatched + 1
+            end
+        end
+    end
+    if stats.listPatched == 0 then return end
+    parts[#parts + 1] = payload:sub(pos)
+    return table.concat(parts)
+end
+local function readEvent(bs)
+    local ok, text, header, trailer, flag, size = pcall(function()
+        local size = raknetBitStreamGetNumberOfBytesUsed(bs)
+        if not size or size < 9 then return end
+        raknetBitStreamResetReadPointer(bs)
+        if raknetBitStreamReadInt8(bs) % 256 ~= CEF_PACKET
+           or raknetBitStreamReadInt8(bs) % 256 ~= CEF_EXECUTE then return end
+        local header = raknetBitStreamReadInt32(bs)
+        local length = raknetBitStreamReadInt16(bs) % 65536
+        local flag = raknetBitStreamReadInt8(bs) % 256
+        if length == 0 or (flag ~= 0 and flag ~= 1) then return end
+        local text, trailer = nil, -1
+        if flag == 1 then
+            text = raknetBitStreamDecodeString(bs, length + 1)
         else
-            raknetBitStreamResetReadPointer(bs)
-            raknetBitStreamIgnoreBits(bs, 56)
-            packet.text = raknetBitStreamDecodeString(bs, len + enc)
-            raknetBitStreamResetReadPointer(bs)
+            if size < 9 + length then return end
+            text = raknetBitStreamReadString(bs, length)
+            if size >= 13 + length then trailer = raknetBitStreamReadInt32(bs) end
         end
-    end
-    return packet
-end
-
-local function titleOf(name)
-    return '"' .. encodeName(name) .. '"'
-end
-
-local function deliver(bs, packet, text)
-    if rewriteInPlace(bs, packet, text) then return end
-    if canEmulate then
-        emit(packet.iface, packet.sub, text)
-        return false
-    end
-    stats.tooBig = stats.tooBig + 1
-end
-
-local function withName(text, name)
-    if text == cur.raw then return u8:decode(name) end
-    local out, found = replacePlain(text, '"' .. cur.raw .. '"', titleOf(name))
-    if found then return out end
-end
-
-local function nameOfCurrent()
-    if not cur then return end
-    if cur.uid and cars[cur.uid] then return cars[cur.uid].name end
-end
-
-local function utf8Len(s)
-    return select(2, s:gsub('[^\128-\191]', ''))
-end
-
-local function utf8Sub(s, n)
-    local i, c = 1, 0
-    while i <= #s and c < n do
-        local b = s:byte(i)
-        i = i + (b >= 240 and 4 or b >= 224 and 3 or b >= 192 and 2 or 1)
-        c = c + 1
-    end
-    return s:sub(1, i - 1)
-end
-
-local LOOK = {
-    { '\208\176', 'a' }, { '\208\181', 'e' }, { '\208\190', 'o' }, { '\209\128', 'p' },
-    { '\209\129', 'c' }, { '\209\131', 'y' }, { '\209\133', 'x' },
-    { '\208\144', 'A' }, { '\208\146', 'B' }, { '\208\149', 'E' }, { '\208\154', 'K' },
-    { '\208\156', 'M' }, { '\208\157', 'H' }, { '\208\158', 'O' }, { '\208\160', 'P' },
-    { '\208\161', 'C' }, { '\208\162', 'T' }, { '\208\163', 'Y' }, { '\208\165', 'X' },
-}
-
-local function lookalike(s)
-    for _, p in ipairs(LOOK) do s = s:gsub(p[1], p[2]) end
-    return s
-end
-
-local NO_PLATE = '"' .. encodeName('Без номеров') .. '"'
-local NO_PLATE_LOOK = '"' .. encodeName(lookalike('Без номеров')) .. '"'
-local NO_PLATE_SHORT = '"' .. encodeName('Б/н') .. '"'
-local MAX_LEVEL = 2
-
-local function buildList(text, assign, level, exact)
-    local names = assign
-    if level > 0 and not exact then
-        names = {}
-        for k, n in pairs(assign) do names[k] = lookalike(n) end
-    end
-    local out = patchChunk(text, names)
-    if not out then return nil, names end
-    if level >= 1 then out = replacePlain(out, NO_PLATE, level >= 2 and NO_PLATE_SHORT or NO_PLATE_LOOK) end
-    return out, names
-end
-
-local function deliverList(bs, packet, text, assignAll)
-    local assign = {}
-    eachItem(text, function(_, _, _, idx)
-        if assignAll[idx] then assign[idx] = assignAll[idx] end
+        return text, header, trailer, flag, size
     end)
-    if not next(assign) then return end
-
-    for level = 0, MAX_LEVEL do
-        local out = buildList(text, assign, level)
-        if not out then return end
-        if rewriteInPlace(bs, packet, out) then return end
+    pcall(raknetBitStreamResetReadPointer, bs)
+    if not ok then error(text) end
+    if type(text) ~= 'string' or text == '' then return end
+    local prefix, event, args = text:match([=[^(%s*window%.executeEvent%(%s*['"]([^'"]+)['"]%s*,%s*)(.*)$]=])
+    if not event then return end
+    local quote = args:sub(1, 1)
+    if quote ~= string.char(96) and quote ~= "'" and quote ~= '"' then return end
+    local payload, suffix = args:match('^' .. quote .. '(.*)(' .. quote .. '%s*%)%s*;?%s*)$')
+    if not payload then return end
+    return {event = event, payload = payload, prefix = prefix .. quote, suffix = suffix,
+        header = header, trailer = trailer, flag = flag, size = size}
+end
+local function writeEvent(bs, packet, text, compressed)
+    raknetBitStreamWriteInt8(bs, CEF_EXECUTE)
+    raknetBitStreamWriteInt32(bs, packet.header)
+    raknetBitStreamWriteInt16(bs, #text)
+    raknetBitStreamWriteInt8(bs, compressed and 1 or 0)
+    if compressed then raknetBitStreamEncodeString(bs, text)
+    else raknetBitStreamWriteString(bs, text) end
+    raknetBitStreamWriteInt32(bs, packet.trailer)
+end
+local function emitLocalCef(event, payload)
+    if type(raknetEmulPacketReceiveBitStream) ~= 'function' then
+        error('Загрузчик не поддерживает локальные CEF-пакеты')
     end
+    local bs = raknetNewBitStream()
+    local text = "window.executeEvent('" .. event .. "', " .. string.char(96) .. payload .. string.char(96) .. ");"
+    local ok, accepted = pcall(function()
+        writeEvent(bs, {header = 0, trailer = -1}, text)
+        replaying = true
+        return raknetEmulPacketReceiveBitStream(CEF_PACKET, bs)
+    end)
+    replaying = false
+    raknetDeleteBitStream(bs)
+    if not ok then error(accepted) end
+    if accepted == false then error('Загрузчик отклонил локальное CEF-событие') end
+end
 
-    local _, base = buildList(text, assign, MAX_LEVEL)
-    local longest = 0
-    for _, n in pairs(base) do longest = max(longest, utf8Len(n)) end
-    for limit = longest - 1, 1, -1 do
-        local short = {}
-        for k, n in pairs(base) do short[k] = utf8Sub(n, limit) end
-        local out = buildList(text, short, MAX_LEVEL, true)
-        if out and rewriteInPlace(bs, packet, out) then
-            stats.trimmed = stats.trimmed + 1
-            return
+local function patchDetail(payload, name)
+    local data = readPayload(payload)
+    local info = type(data[1]) == 'table' and data[1] or data
+    local first = payload:find('{', 1, true)
+    if not first then return end
+    local edits = {}
+    local found = false
+    for _, action in ipairs(info.actions or {}) do
+        if action.id == RENAME_ACTION then found = true break end
+    end
+    if not found then
+        local from, to = fieldSpan(payload, first, 'actions')
+        local button = encodeName(assert(json.encode({id = RENAME_ACTION, title = 'Переименовать',
+            icon = 'icon-pass', color = '#D2772C'})))
+        if from then
+            local array = payload:sub(from, to - 1)
+            local comma = array:match('^%[%s*%]$') and '' or ','
+            edits[#edits + 1] = {from = from + 1, to = from + 1, text = button .. comma}
+        else
+            info.actions = {{id = RENAME_ACTION, title = 'Переименовать', icon = 'icon-pass', color = '#D2772C'}}
+            if name then info.title = name end
+            return writePayload(data)
+        end
+    end
+    if name and info.title ~= name then
+        local from, to = fieldSpan(payload, first, 'title')
+        if from then edits[#edits + 1] = {from = from, to = to, text = encodeName(assert(json.encode(name)))} end
+    end
+    if #edits == 0 then return end
+    table.sort(edits, function(a, b) return a.from > b.from end)
+    for _, edit in ipairs(edits) do
+        payload = payload:sub(1, edit.from - 1) .. edit.text .. payload:sub(edit.to)
+    end
+    return payload
+end
+
+local function replacementPacket(packet, text, compressed)
+    local bs = raknetNewBitStream()
+    local ok, err = pcall(writeEvent, bs, packet, text, compressed)
+    if not ok then raknetDeleteBitStream(bs); return nil, err end
+    return bs
+end
+
+local function fitPacket(packet, payload)
+    local text = packet.prefix .. payload .. packet.suffix
+    if #text > 65535 then return end
+    local best, bestSize, minimumSize
+    local modes = type(raknetBitStreamEncodeString) == 'function' and {false, true} or {false}
+    for _, compressed in ipairs(modes) do
+        local bs = replacementPacket(packet, text, compressed)
+        if bs then
+            local size = raknetBitStreamGetNumberOfBytesUsed(bs) + 1
+            minimumSize = minimumSize and min(minimumSize, size) or size
+            if size <= packet.size and (not bestSize or size < bestSize) then
+                if best then raknetDeleteBitStream(best) end
+                best, bestSize = bs, size
+            else
+                raknetDeleteBitStream(bs)
+            end
+        end
+    end
+    stats.have = packet.size
+    stats.need = bestSize or minimumSize
+    return best
+end
+
+local function deliver(bs, packet, payload)
+    local replacement = fitPacket(packet, payload)
+    if not replacement and packet.event == 'event.vehicleMenu.initializeVehicleList' then
+        local assign, high = computeAssign(), 0
+        for _, name in pairs(assign) do high = max(high, utf8Length(name)) end
+        local low, bestPayload, bestLimit = 0, nil, nil
+        while low <= high do
+            local limit = floor((low + high) / 2)
+            local shortened = patchChunk(packet.payload, assign, limit)
+            local candidate = shortened and fitPacket(packet, shortened)
+            if candidate then
+                if replacement then raknetDeleteBitStream(replacement) end
+                replacement, bestPayload, bestLimit = candidate, shortened, limit
+                low = limit + 1
+            else
+                high = limit - 1
+            end
+        end
+        if bestPayload then
+            payload = bestPayload
+            stats.trimmed = (stats.trimmed or 0) + 1
+            stats.lastLimit = bestLimit
+        end
+    end
+    if replacement then
+        local size = raknetBitStreamGetNumberOfBytesUsed(replacement)
+        raknetBitStreamSetWriteOffset(bs, 8)
+        raknetBitStreamWriteBuffer(bs, raknetBitStreamGetDataPtr(replacement), size)
+        raknetBitStreamResetReadPointer(bs)
+        raknetDeleteBitStream(replacement)
+        stats.applied = (stats.applied or 0) + 1
+        if packet.event == 'event.vehicleMenu.initializeVehicleList' then stats.listApplied = (stats.listApplied or 0) + 1 end
+        return
+    end
+    if packet.event == 'event.vehicleMenu.initializeVehicleInformation'
+       and type(raknetEmulPacketReceiveBitStream) == 'function' then
+        local text = packet.prefix .. payload .. packet.suffix
+        if #text <= 65535 then
+            replacement = replacementPacket(packet, text, type(raknetBitStreamEncodeString) == 'function')
+            if replacement then
+                replaying = true
+                local ok, accepted = pcall(raknetEmulPacketReceiveBitStream, CEF_PACKET, replacement)
+                replaying = false
+                raknetDeleteBitStream(replacement)
+                if ok and accepted ~= false then
+                    stats.emulated = (stats.emulated or 0) + 1
+                    return false
+                end
+            end
         end
     end
     stats.tooBig = stats.tooBig + 1
+end
+local function nameOfCurrent()
+    if cur and cur.uid and cars[cur.uid] then return cars[cur.uid].name end
 end
 
 local function onReceive(id, bs)
-    if id ~= 220 then return end
-    local packet = readPacket(bs)
-    if not packet or packet.iface ~= IFACE then return end
+    if id ~= CEF_PACKET or replaying then return end
+    local packet = readEvent(bs)
+    if not packet then return end
 
-    if packet.kind == 62 then
-        mine = {}
-        menuOpen, inDetail = packet.opened, false
-        if packet.opened then
+    local event, payload = packet.event, packet.payload
+    if payload:match('^%s*%[%s*"vehicleMenu"%s*%]%s*$') then
+        if event == 'cef.modals.showModal' then
+            menuOpen = true
+            if not pendingIdx or os.clock() - pendingAt > 5 then
+                inDetail = false
+                cur, listItems, assignRec = nil, {}, {}
+            end
+        elseif event == 'cef.modals.closeModal' then
+            menuOpen, inDetail = false, false
             cur = nil
-            listItems = {}
-        else
-            panel[0] = false
         end
         return
     end
 
-    local text = packet.text
-    if packet.kind ~= 84 or not text then return end
-    local mark = mine[text]
-    if mark then
-        mine[text] = nil
-        if os.clock() - mark.time < 0.5 then return end
-    end
-
-    if text:find('"sysName"', 1, true) and text:match('^%s*%[') then
-        parseItems(text)
-        if not enabled or not next(cars) then return end
+    if event == 'event.vehicleMenu.initializeVehicleList' then
+        parseItems(payload)
         local assign = computeAssign()
+        if pendingIdx and listItems[pendingIdx] then selectVehicle(pendingIdx) end
         if dirty then saveConfig() end
-        return deliverList(bs, packet, text, assign)
-    end
-
-    if cur and cur.raw and (text == cur.raw or text:find('"' .. cur.raw .. '"', 1, true)) then
-        local name = enabled and nameOfCurrent()
-        local out = name and withName(text, name)
+        if enabled then
+            local out = patchChunk(payload, assign)
+            if out then return deliver(bs, packet, out) end
+        end
+    elseif event == 'event.vehicleMenu.initializeVehicleInformation' then
+        menuOpen, inDetail = true, true
+        if pendingIdx and listItems[pendingIdx] then selectVehicle(pendingIdx) end
+        local out = patchDetail(payload, enabled and nameOfCurrent())
         if out then return deliver(bs, packet, out) end
     end
 end
-
-local function selectVehicle(idx)
+selectVehicle = function(idx)
     local item = listItems[idx]
-    if not item then return end
+    if not item then
+        cur, inDetail = nil, true
+        return
+    end
     inDetail = true
     cur = { idx = idx, item = item, raw = item.raw, title = item.title, uid = assignRec[idx] }
 end
 
 local function onSend(id, bs)
-    if id ~= 220 then return end
-    local packet = readPacket(bs)
-    if not packet or packet.iface ~= IFACE or packet.kind ~= 63 then return end
-    if packet.b == 0 then
-        selectVehicle(packet.a)
-    elseif packet.b == 3 then
-        inDetail = false
-        panel[0] = false
-    elseif packet.b == 4 then
-        menuOpen, inDetail = false, false
-        panel[0] = false
+    if id ~= CEF_PACKET then return end
+    local ok, action = pcall(function()
+        raknetBitStreamResetReadPointer(bs)
+        local size = raknetBitStreamGetNumberOfBytesUsed(bs)
+        if size < 8 then return end
+        if raknetBitStreamReadInt8(bs) % 256 ~= CEF_PACKET
+           or raknetBitStreamReadInt8(bs) % 256 ~= CEF_ACTION then return end
+        local len = raknetBitStreamReadInt16(bs) % 65536
+        if len == 0 or len + 8 > size then return end
+        return raknetBitStreamReadString(bs, len)
+    end)
+    pcall(raknetBitStreamResetReadPointer, bs)
+    if not ok then error(action) end
+    if type(action) ~= 'string' then return end
+    if action == 'vehicleMenu.loadList' then
+        stats.listRequests = (stats.listRequests or 0) + 1
+        return
+    end
+    if action:find(RENAME_ACTION, 1, true) then
+        if inDetail and not editor.active then editor.requested = true end
+        return false
+    end
+    local idx = action:match('^vehicleMenu%.loadVehicleInfo|(%d+)$')
+    if idx then
+        pendingIdx, pendingAt = tonumber(idx), os.clock()
+        menuOpen = true
+        selectVehicle(pendingIdx)
+    elseif action == 'vehicleMenu.backToList' or action == 'vehicleMenu.close' then
+        pendingIdx = nil
+        cur, inDetail = nil, false
     end
 end
-
 local function guarded(fn)
     return function(...)
         local ok, res = pcall(fn, ...)
         if ok then return res end
         stats.lastErr = tostring(res)
-        return nil
     end
 end
+
 onReceive, onSend = guarded(onReceive), guarded(onSend)
 
-if not pcall(addEventHandler, 'onReceivePacket', onReceive) then onReceivePacket = onReceive end
-if not pcall(addEventHandler, 'onSendPacket', onSend) then onSendPacket = onSend end
+if not pcall(addEventHandler, 'onReceivePacket', onReceive) then
+    onReceivePacket = onReceive
+end
+if not pcall(addEventHandler, 'onSendPacket', onSend) then
+    onSendPacket = onSend
+end
 
 local function sendSelect(idx)
     local bs = raknetNewBitStream()
-    raknetBitStreamWriteInt8(bs, 220)
-    raknetBitStreamWriteInt8(bs, 63)
-    raknetBitStreamWriteInt8(bs, IFACE)
-    raknetBitStreamWriteInt32(bs, idx)
+    local action = ('vehicleMenu.loadVehicleInfo|%d'):format(idx)
+    raknetBitStreamWriteInt8(bs, CEF_PACKET)
+    raknetBitStreamWriteInt8(bs, CEF_ACTION)
+    raknetBitStreamWriteInt16(bs, #action)
+    raknetBitStreamWriteString(bs, action)
     raknetBitStreamWriteInt32(bs, 0)
-    raknetBitStreamWriteInt16(bs, 0)
     if raknetSendBitStreamEx then
         raknetSendBitStreamEx(bs, 1, 7, 0)
     else
@@ -534,7 +731,12 @@ end
 
 local function applyName(name)
     if not cur then return end
-    name = clean(toUtf8(name or ''))
+    local entered = clean(toUtf8(name or ''))
+    name = latinName(entered)
+    if entered ~= '' and name == '' then
+        msg('Введите латинские буквы или цифры. Русские буквы переводятся в транслит.')
+        return
+    end
     local item = cur.item
     if name == '' then
         if cur.uid then cars[cur.uid] = nil end
@@ -543,8 +745,8 @@ local function applyName(name)
     elseif item and item.sys then
         local uid = cur.uid
         if not uid then
-            for k, r in pairs(cars) do
-                if r.sys == item.sys and r.idx == item.idx and r.title == item.title then
+            for k, rec in pairs(cars) do
+                if rec.sys == item.sys and rec.idx == item.idx and rec.title == item.title then
                     uid = k
                     break
                 end
@@ -554,7 +756,10 @@ local function applyName(name)
         local prev = cars[uid]
         local loaded = item.status == 'loaded'
         cars[uid] = {
-            name = name, sys = item.sys, idx = item.idx, title = item.title,
+            name = name,
+            sys = item.sys,
+            idx = item.idx,
+            title = item.title,
             rating = loaded and item.rating or (prev and prev.rating) or item.rating,
             rating0 = (not loaded) and item.rating or (prev and prev.rating0) or item.rating,
             hint = loaded and item.dbId or nil,
@@ -565,135 +770,75 @@ local function applyName(name)
         msg('Не удалось определить машину. Закройте меню и откройте его заново')
         return
     end
-    saveConfig()
+    if not saveConfig() then return end
     refreshDetail()
     msg(name == '' and 'Имя сброшено' or ('Сохранено: ' .. name))
 end
 
-local function openPanel()
-    if not cur then return end
-    ffi.fill(input, ffi.sizeof(input), 0)
-    ffi.copy(input, (nameOfCurrent() or ''):sub(1, 120))
-    focusFrames = 6
-    panel[0] = true
-end
-
-imgui.OnInitialize(function()
-    local io = imgui.GetIO()
-    io.IniFilename = nil
-    local path = getWorkingDirectory() .. '/lib/mimgui/trebucbd.ttf'
-    if not doesFileExist(path) then path = '/system/fonts/Roboto-Regular.ttf' end
-    local font = io.Fonts:AddFontFromFileTTF(path, d(15), nil, io.Fonts:GetGlyphRangesCyrillic())
-    if font then io.FontDefault = font end
-    local style = imgui.GetStyle()
-    style.FramePadding = V2(d(10), d(8))
-    style.ItemSpacing = V2(d(8), d(8))
-    style.WindowPadding = V2(d(12), d(12))
-    style.WindowRounding = d(12)
-    style.FrameRounding = d(8)
-end)
-
-local THEME = {
-    { imgui.Col.WindowBg, V4(0.09, 0.10, 0.12, 0.97) },
-    { imgui.Col.PopupBg, V4(0.12, 0.13, 0.16, 1) },
-    { imgui.Col.Border, V4(0.30, 0.34, 0.40, 0.55) },
-    { imgui.Col.Text, V4(0.94, 0.95, 0.97, 1) },
-    { imgui.Col.TitleBg, V4(0.12, 0.13, 0.16, 1) },
-    { imgui.Col.TitleBgActive, V4(0.16, 0.18, 0.22, 1) },
-    { imgui.Col.TitleBgCollapsed, V4(0.12, 0.13, 0.16, 1) },
-    { imgui.Col.FrameBg, V4(0.14, 0.15, 0.19, 1) },
-    { imgui.Col.FrameBgHovered, V4(0.18, 0.20, 0.25, 1) },
-    { imgui.Col.FrameBgActive, V4(0.21, 0.24, 0.30, 1) },
-    { imgui.Col.Button, V4(0.16, 0.42, 0.82, 1) },
-    { imgui.Col.ButtonHovered, V4(0.22, 0.50, 0.92, 1) },
-    { imgui.Col.ButtonActive, V4(0.12, 0.34, 0.70, 1) },
-}
-
-local function pushTheme()
-    for _, t in ipairs(THEME) do imgui.PushStyleColor(t[1], t[2]) end
-    imgui.PushStyleVarFloat(imgui.StyleVar.WindowRounding, d(14))
-    imgui.PushStyleVarFloat(imgui.StyleVar.FrameRounding, d(10))
-end
-
-local function popTheme()
-    imgui.PopStyleVar(2)
-    imgui.PopStyleColor(#THEME)
-end
-
-local function dangerButton(label, size)
-    imgui.PushStyleColor(imgui.Col.Button, V4(0.62, 0.14, 0.26, 1))
-    imgui.PushStyleColor(imgui.Col.ButtonHovered, V4(0.75, 0.2, 0.34, 1))
-    imgui.PushStyleColor(imgui.Col.ButtonActive, V4(0.5, 0.1, 0.2, 1))
-    local pressed = imgui.Button(label, size)
-    imgui.PopStyleColor(3)
-    return pressed
-end
-
-local function visible()
-    return menuOpen and inDetail and cur ~= nil
-end
-
-local function drawUi()
-    if not visible() then
-        panel[0] = false
+local function requestRename()
+    if not menuOpen or not inDetail or not cur then
+        msg('Откройте меню транспорта и выберите машину')
         return
     end
-    local sw, sh = getScreenResolution()
-    pushTheme()
-    if not panel[0] then
-        imgui.SetNextWindowPos(V2(sw * 0.575, sh * 0.47), imgui.Cond.Always, V2(1, 0.5))
-        imgui.Begin('##vrbutton', nil, imgui.WindowFlags.NoTitleBar + imgui.WindowFlags.AlwaysAutoResize + imgui.WindowFlags.NoMove + imgui.WindowFlags.NoScrollbar)
-        if imgui.Button('Переименовать', V2(0, d(44))) then openPanel() end
-        imgui.End()
-        popTheme()
-        return
-    end
-    imgui.SetNextWindowPos(V2(sw / 2, sh * 0.12), imgui.Cond.Always, V2(0.5, 0))
-    imgui.SetNextWindowSize(V2(min(sw * 0.8, d(520)), 0), imgui.Cond.Always)
-    imgui.Begin('Название машины##vrpanel', panel, imgui.WindowFlags.NoCollapse + imgui.WindowFlags.NoMove)
-    imgui.TextColored(V4(0.62, 0.66, 0.72, 1), 'Оригинал: ' .. cur.title)
-    imgui.PushItemWidth(-1)
-    if focusFrames > 0 then
-        imgui.SetKeyboardFocusHere(0)
-        focusFrames = focusFrames - 1
-    end
-    local entered = imgui.InputText('##vrname', input, ffi.sizeof(input), imgui.InputTextFlags.EnterReturnsTrue)
-    imgui.PopItemWidth()
-    if entered or imgui.Button('Сохранить', V2(-1, d(44))) then
-        applyName(str(input))
-        panel[0] = false
-    end
-    if dangerButton('Сбросить название', V2(-1, d(44))) then
-        applyName('')
-        panel[0] = false
-    end
-    imgui.TextColored(V4(0.45, 0.72, 1, 1), 'By')
-    imgui.SameLine(0, d(6))
-    imgui.TextColored(V4(1, 0.48, 0.48, 1), 'Edward')
-    imgui.End()
-    popTheme()
+    if not editor.active then editor.requested = true end
 end
 
-imgui.OnFrame(function()
-    if visible() then
-        lingerUntil = os.clock() + 0.6
-        return true
-    end
-    return os.clock() < lingerUntil
-end, drawUi)
+local function restoreVehicleMenu(vehicle)
+    cur, menuOpen, inDetail = vehicle, true, true
+    emitLocalCef('cef.modals.showModal', '["vehicleMenu"]')
+    emitLocalCef('cef.toggleServerCursor', '[true,true]')
+    refreshDetail()
+end
 
+local function processEditor()
+    if editor.requested then
+        editor.requested = false
+        if editor.active or not menuOpen or not inDetail then return end
+        if not cur then
+            msg('Машина ещё не определена. Вернитесь в список транспорта и выберите её заново.')
+            return
+        end
+        if type(sampShowDialog) ~= 'function' then error('В загрузчике нет sampShowDialog') end
+        editor.vehicle, editor.active = cur, true
+        emitLocalCef('cef.modals.closeModal', '["vehicleMenu"]')
+        emitLocalCef('cef.toggleServerCursor', '[false,true]')
+        wait(150)
+        sampShowDialog(RENAME_DIALOG, u8:decode('Название машины'),
+            u8:decode('Русские буквы заменяются латиницей. Пустая строка сбросит имя.'),
+            u8:decode('Сохранить'), u8:decode('Отмена'), 1)
+        if type(sampSetCurrentDialogEditboxText) == 'function' then
+            sampSetCurrentDialogEditboxText(u8:decode(nameOfCurrent() or ''))
+        end
+        return
+    end
+    local response = editor.response
+    if not response then return end
+    editor.response = nil
+    local vehicle = editor.vehicle
+    editor.active, editor.vehicle = false, nil
+    if not vehicle then return end
+    cur, inDetail = vehicle, false
+    if response.button == 1 then applyName(response.name) end
+    restoreVehicleMenu(vehicle)
+end
+
+function sampev.onSendDialogResponse(dialogId, button, listboxId, text)
+    if dialogId ~= RENAME_DIALOG or not editor.active then return end
+    editor.response = {button = button, name = text or ''}
+    return false
+end
 function main()
     while not isSampAvailable() do wait(100) end
     loadConfig()
 
     sampRegisterChatCommand('vname', function(arg)
         arg = arg or ''
-        if not visible() then
+        if not (menuOpen and inDetail and cur) then
             msg('Откройте меню транспорта и выберите машину')
             return
         end
         if arg:match('^%s*$') then
-            openPanel()
+            requestRename()
         elseif arg:match('^%s*reset%s*$') then
             applyName('')
         else
@@ -701,22 +846,37 @@ function main()
         end
     end)
 
+    sampRegisterChatCommand('vrdiag', function()
+        local saved, listed, matched = 0, 0, 0
+        for _ in pairs(cars) do saved = saved + 1 end
+        for _ in pairs(listItems) do listed = listed + 1 end
+        for _, uid in pairs(assignRec) do if cars[uid] then matched = matched + 1 end end
+        msg(('3.1-translit | имён: %d | машин: %d | пакетов: %d | совпало: %d | пакетов списка изменено: %d')
+            :format(saved, listed, stats.listPackets or 0, matched, stats.listApplied or 0))
+        msg(('Применено пакетов: %d | сжатая карточка: %d | подписи сокращены: %d | размер: %s/%s байт')
+            :format(stats.applied or 0, stats.emulated or 0, stats.trimmed or 0, tostring(stats.need or '-'), tostring(stats.have or '-')))
+        if stats.lastErr then msg(stats.lastErr) end
+    end)
+
     sampRegisterChatCommand('vrt', function()
         enabled = not enabled
         msg('Подмена названий: ' .. (enabled and 'вкл' or 'выкл'))
     end)
 
-    msg('Загружен. В меню транспорта нажмите «Переименовать» или /vname {73B8FF}By {FF7A7A}Edward')
+    msg('Версия 3.1-translit загружена. В меню транспорта нажмите «Переименовать» или /vname {73B8FF}By {FF7A7A}Edward')
     while true do
         wait(100)
+        local ok, err = pcall(processEditor)
+        if not ok then
+            stats.lastErr = tostring(err)
+            local vehicle = editor.vehicle
+            editor.active, editor.vehicle, editor.response = false, nil, nil
+            if vehicle then pcall(restoreVehicleMenu, vehicle) end
+        end
         if dirty then saveConfig() end
         if stats.lastErr and stats.lastErr ~= stats.toldErr then
             stats.toldErr = stats.lastErr
             pcall(msg, 'Ошибка: ' .. stats.lastErr:sub(1, 160))
-        end
-        if stats.trimmed > 0 and not stats.toldTrim then
-            stats.toldTrim = true
-            msg('Название длинное: в списке оно показано сокращённым, в карточке машины полностью')
         end
         if stats.tooBig > 0 and not stats.told then
             stats.told = true
