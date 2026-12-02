@@ -761,16 +761,18 @@ end
 local function onCefEvent(ev, action, text)
     if ev == EV_INV then
         if action ~= 2 then return end
-        local ok, d = pcall(decodeJson, text)
+        local ok, d = true, text
+        if type(text) ~= 'table' then ok, d = pcall(decodeJson, text) end
         if ok then applyInventory(d) end
     elseif ev == EV_SHOP then
         if action == 3 then
              
-            shop.need = tonumber((text:gsub('[^%d]', ''))) or shop.need
+            shop.need = tonumber((tostring(text):gsub('[^%d]', ''))) or shop.need
             shop.needStamp = os.clock()
             return
         end
-        local ok, d = pcall(decodeJson, text)
+        local ok, d = true, text
+        if type(text) ~= 'table' then ok, d = pcall(decodeJson, text) end
         if not ok or type(d) ~= 'table' then return end
         if action == 2 then
             shop.ready = (tonumber(d.available) or 0) == 1
@@ -794,6 +796,7 @@ local function onCefEvent(ev, action, text)
 end
 
 local function onSlotsOut(s)
+    shop.category = 0
     shop.lastOut = os.clock()
     local ok, d = pcall(decodeJson, s)
     if ok and type(d) == 'table' then
@@ -809,53 +812,89 @@ end
 
 local function onIn(id, bs)
     if id ~= 220 then return end
-    local b, n = readBytes(bs)
-    if not b or b[1] ~= 220 then return end
-    local sub = b[2]
-    if sub == 62 then
-        if n >= 4 and b[3] == EV_SHOP then
-            if b[4] >= 128 then
-                shop.visible = true
-                if shop.category == 0 then resetShop() end
-                if armed and not armed.starting then
-                    lua_thread.create(function()
-                        wait(400)
-                        if armed and not armed.starting and shop.visible then
-                            chat((T('{FFD700}[Enchant Master]{FFFFFF} Цель +%d принята. Нажми на предмет в верстаке - заточка начнётся сама.')):format(armed.target))
-                        end
-                    end)
-                end
-            else
-                shop.visible, shop.category = false, 0
-            end
-        end
-    elseif sub == 84 and n >= 8 then
-        local ev, action = b[3], b[4]
-        if ev ~= EV_INV and ev ~= EV_SHOP then return end
-        local text = inText(b, n)
-        if not text then return end
-        dbg('IN', ('%02X/%d %s'):format(ev, action, text))
-        onCefEvent(ev, action, text)
-    end
-end
+    local ok, text = pcall(function()
+        raknetBitStreamResetReadPointer(bs)
+        if raknetBitStreamGetNumberOfBytesUsed(bs) < 9 then return end
+        raknetBitStreamReadInt8(bs)
+        if raknetBitStreamReadInt8(bs) ~= 17 then return end
+        raknetBitStreamIgnoreBits(bs, 32)
+        local length = raknetBitStreamReadInt16(bs)
+        local encoded = raknetBitStreamReadInt8(bs)
+        if length <= 0 or length > 30000 or (encoded ~= 0 and encoded ~= 1) then return end
+        if encoded == 1 then return raknetBitStreamDecodeString(bs, length + 1) end
+        return raknetBitStreamReadString(bs, length)
+    end)
+    pcall(raknetBitStreamResetReadPointer, bs)
+    if not ok or type(text) ~= 'string' then return end
 
-local function onOut(id, bs)
-    if id ~= 220 then return end
-    local b, n = readBytes(bs)
-    if not b or b[1] ~= 220 then return end
-    local sub = b[2]
-    if sub == 66 then
-        if n >= 4 and b[3] == EV_SHOP and b[4] < 128 then
-            shop.visible, shop.category = false, 0
+    if text:find('event.inventory.setWorkshopVisible', 1, true) then
+        if text:find('%[%s*true%s*%]') then
+            if not shop.visible then resetShop() end
+            shop.visible, shop.category = true, 0
+            if armed and not armed.starting then
+                lua_thread.create(function()
+                    wait(400)
+                    if armed and not armed.starting and shop.visible then
+                        chat((T('{FFD700}[Enchant Master]{FFFFFF} Цель +%d принята. Нажми на предмет в верстаке - заточка начнётся сама.')):format(armed.target))
+                    end
+                end)
+            end
+        elseif text:find('%[%s*false%s*%]') then
+            shop.visible, shop.category, shop.ready = false, 0, false
             if ench.running then ench.cancel = true end
         end
+    elseif text:find('event.setActiveView', 1, true) and text:find('%[%s*null%s*%]') then
+        shop.visible, shop.category, shop.ready = false, 0, false
+        if ench.running then ench.cancel = true end
+    end
+
+    local ev
+    if text:find('event.inventory.playerInventory', 1, true) then ev = EV_INV
+    elseif text:find('event.inventory.workShop', 1, true) then ev = EV_SHOP end
+    if not ev then return end
+    local json = text:match('`(.-)`')
+    if not json then return end
+    local decoded, entries = pcall(decodeJson, json)
+    if not decoded or type(entries) ~= 'table' then return end
+    for _, entry in ipairs(entries) do
+        if type(entry) == 'table' and entry.action ~= nil and entry.data ~= nil then
+            onCefEvent(ev, tonumber(entry.action), entry.data)
+        end
+    end
+end
+local function onOut(id, bs)
+    if id ~= 220 then return end
+    local ok, command = pcall(function()
+        raknetBitStreamResetReadPointer(bs)
+        if raknetBitStreamGetNumberOfBytesUsed(bs) < 8 then return end
+        raknetBitStreamReadInt8(bs)
+        if raknetBitStreamReadInt8(bs) ~= 18 then return end
+        local length = raknetBitStreamReadInt16(bs)
+        if length <= 0 or length > raknetBitStreamGetNumberOfBytesUsed(bs) - 8 then return end
+        return raknetBitStreamReadString(bs, length)
+    end)
+    pcall(raknetBitStreamResetReadPointer, bs)
+    if not ok or type(command) ~= 'string' then return end
+
+    local category = command:match('^updateCategory|%s*{"category"%s*:%s*(%d+)%s*}')
+    if category then
+        shop.category = tonumber(category)
+        if shop.category ~= 0 and ench.running then ench.cancel = true end
         return
     end
-    if sub ~= 63 or n < 14 or b[3] ~= EV_SHOP then return end
-    local action = b[8] + b[9] * 256
-    local len = u16(b, 12)
-    if 13 + len > n then return end
-    local s = bytesToStr(b, 14, 13 + len)
+    if command == 'inventoryClose' then
+        shop.visible, shop.category, shop.ready = false, 0, false
+        if ench.running then ench.cancel = true end
+        return
+    end
+    local action, s
+    if command == 'startEnchant' then
+        action, s = 2, '0'
+    elseif command:sub(1, 19) == 'updateEnchantSlots|' then
+        action, s = 1, command:sub(20)
+    else
+        return
+    end
     dbg('OUT', ('%d %s'):format(action, s))
     if action == 2 then lastStartOut = os.clock(); return end
     if action ~= 1 then return end
@@ -881,42 +920,47 @@ do
         return function(id, bs)
             local ok, r = pcall(fn, id, bs)
             if ok then return r end
+            dbg('HOOK', tostring(r))
         end
     end
-    local gIn, gOut = guard(onIn), guard(onOut)
-    local rakOk = pcall(function()
-        local R = require('RakLua')
-        R.registerHandler(RakLuaEvents.INCOMING_PACKET, gIn)
-        R.registerHandler(RakLuaEvents.OUTGOING_PACKET, gOut)
-    end)
-    if not rakOk then
-        onReceivePacket = gIn
-        onSendPacket = gOut
+    local function register(event, name, fn)
+        if type(addEventHandler) == 'function' then
+            local ok, result = pcall(addEventHandler, name, fn)
+            if ok and result ~= false then return end
+        end
+        local ok, result = pcall(function()
+            local R = require('RakLua')
+            return R.registerHandler(RakLuaEvents[event], fn)
+        end)
+        if ok and result ~= false then return end
+        _G[name] = fn
     end
+    register('INCOMING_PACKET', 'onReceivePacket', guard(onIn))
+    register('OUTGOING_PACKET', 'onSendPacket', guard(onOut))
 end
-
-local function sendOut(ev, action, payload)
+local function sendOut(command)
     local bs = raknetNewBitStream()
     raknetBitStreamWriteInt8(bs, 220)
-    raknetBitStreamWriteInt8(bs, 63)
-    raknetBitStreamWriteInt8(bs, ev)
-    raknetBitStreamWriteInt32(bs, -1)
-    raknetBitStreamWriteInt32(bs, action)
-    raknetBitStreamWriteInt16(bs, #payload)
-    raknetBitStreamWriteString(bs, payload)
-    if not pcall(raknetSendBitStream, bs) then pcall(raknetSendBitStreamEx, bs, 1, 9, 0) end
+    raknetBitStreamWriteInt8(bs, 18)
+    raknetBitStreamWriteInt16(bs, #command)
+    raknetBitStreamWriteString(bs, command)
+    raknetBitStreamWriteInt32(bs, 0)
+    local ok, err = pcall(function()
+        if raknetSendBitStream then raknetSendBitStream(bs)
+        else raknetSendBitStreamEx(bs, 1, 9, 0) end
+    end)
     raknetDeleteBitStream(bs)
+    if not ok then error(err) end
 end
 
 function sendSlotsPacket(index, left, right)
-    sendOut(EV_SHOP, 1, ('{"index":%d,"left":%d,"right":%d}'):format(index, left, right))
+    sendOut(('updateEnchantSlots|{"index":%d,"left":%d,"right":%d,"color":-1}'):format(index, left, right))
 end
 
 function sendStartPacket()
     dbg('SCRIPT', 'startEnchant')
-    sendOut(EV_SHOP, 2, '0')
+    sendOut('startEnchant')
 end
-
 local function parseEnchantMessage(text)
     if not cfg.settings.enabled then return end
     local clean = u8((text:gsub('{%x%x%x%x%x%x}', '')))
