@@ -368,6 +368,7 @@ end
 
 
 
+local invOpen, invNeedOpen = false, false
 local cefProto = IS_MOBILE and 'mobile' or 'pc'
 
 local RX_LAYOUTS = {                    
@@ -437,6 +438,7 @@ local function handleReceivePacket(id, bs)
     end
 
     if ptype == 17 then                      
+        cefProto = 'pc'
         raknetBitStreamIgnoreBits(bs, 32)
         local length    = raknetBitStreamReadInt16(bs)
         local isEncoded = raknetBitStreamReadInt8(bs)
@@ -463,6 +465,10 @@ local function handleReceivePacket(id, bs)
         return
     end
     if not str then return end
+    if ptype == 17 and str:find('event.inventory.playerInventory', 1, true)
+       and str:find('"action":3', 1, true) then
+        itemMenuSlot = tonumber(str:match('"slot":(%d+)'))
+    end
 
     
     if isOpening and (cefProto == 'mobile' or str:find('cef.addNotification', 1, true))
@@ -555,11 +561,16 @@ local function sendCloseInterface(iface, flag)
     end)
 end
 
-local invOpen, invNeedOpen = false, false
+
 
 
 local function closeInventory()
-    if cefProto ~= 'mobile' or not invOpen then return end
+    if not invOpen then return end
+    if cefProto == 'pc' then
+        invOpen = false
+        sendCEFCommand('inventoryClose')
+        return
+    end
     invOpen = false
     for _ = 1, 2 do
         for _, i in ipairs({64, 65, 66, 67}) do sendCloseInterface(i, false) end
@@ -571,7 +582,9 @@ end
 
 local function useChest(slot)
     if cefProto ~= 'mobile' then
-        sendCEFCommand('inventory.moveItemForce|{"slot": '..slot..', "type": 1, "amount": 1}')
+        if not isOpening or not currentOpen then return end
+        local amount = math.max(1, currentOpen.remaining or 1)
+        sendCEFCommand('inventory.moveItemForce|{"slot": '..slot..', "type": 1, "amount": '..amount..'}')
         return
     end
     
@@ -1846,7 +1859,7 @@ function doStartOpening(onlyChecked)
     end
     if #openQueue==0 then sms('Нет ларцов! Отметьте хотя бы один.'); return end
     isOpening=true; openState=0; currentOpen=nil
-    invNeedOpen = (cefProto == 'mobile')   
+    invNeedOpen = true   
     sms('Начинаю открытие {C0C0C0}'..#openQueue..' {FFFFFF}видов ларцов...')
 end
 
@@ -1918,9 +1931,9 @@ function main()
                     gotOpenResponse    = false
                     openResponseAmount = nil
                     openRetries        = 0
+                    openState = 1
                     useChest(currentOpen.slot)
                     openResponseTimer  = os.clock()
-                    openState = 1
                 end
 
             elseif openState == 1 and currentOpen then
