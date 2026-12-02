@@ -16,7 +16,7 @@ if type(getGameTimer) == 'function' then
     if okt and type(tv) == 'number' then clock = function() return getGameTimer() / 1000 end end
 end
 
-local PK = { IN_SUB = 84, OUT_SUB = 63, inLayout = nil, inSeen = 0, inOk = 0, inFail = 0,
+local PK = { IN_SUB = 17, OUT_SUB = 18, inLayout = nil, inSeen = 0, inOk = 0, inFail = 0,
              tpl = nil, ring = {}, ringIn = 0, learned = false }
 function PK.hex(s) return (s:gsub('.', function(c) return string.format('%02x', c:byte()) end)) end
 function PK.unhex(h) return (h:gsub('%x%x', function(x) return string.char(tonumber(x, 16)) end)) end
@@ -258,37 +258,22 @@ function PK.hdr(win, len, ev)
     return string.char(220, 63, win, 255, 255, 255, 255, ev or 0, 0, 0, 0, len % 256, math.floor(len / 256))
 end
 local function sendCef(evt)
-    local name, json = evt:match('^([%w_]+)|?(.*)$')
-    local role
-    if name == 'useItemOnSecurity' then role = 'use'
-    elseif name == 'selectSecurity' then role = 'sel'
-    elseif name == 'clickOnMenu' then role = 'clk'
-    elseif name == 'requestShowingInventory' then role = 'tab40'
-    elseif name == 'requestInventoryTab' then role = 'tab34'
-    elseif name == 'openInventory' then role = 'open'
-    else
-        return false
-    end
     local bs = raknetNewBitStream()
-    if role == 'tab40' then
-        PK.writeRaw(bs, PK.hdr(0x40, 0))
-    elseif role == 'tab34' then
-        PK.writeRaw(bs, PK.hdr(0x34, 2) .. '""')
-    elseif role == 'open' then
-        local tpl = PK.tpls.open
-        if tpl then PK.writeRaw(bs, tpl.prefix .. '""')
-        else PK.writeRaw(bs, PK.hdr(0x08, 2) .. '""') end
-    else
-        if not json or json == '' then raknetDeleteBitStream(bs) return false end
-        PK.writeRaw(bs, PK.hdr(0x40, #json, role == 'use' and 5 or (role == 'clk' and 3 or 6)) .. json)
-    end
+    raknetBitStreamWriteInt8(bs, 220)
+    raknetBitStreamWriteInt8(bs, 18)
+    raknetBitStreamWriteInt16(bs, #evt)
+    raknetBitStreamWriteString(bs, evt)
+    raknetBitStreamWriteInt32(bs, 0)
     selfSend = true
-    if raknetSendBitStream then raknetSendBitStream(bs) else raknetSendBitStreamEx(bs, 1, 9, 6) end
+    local ok, err = pcall(function()
+        if raknetSendBitStream then raknetSendBitStream(bs)
+        else raknetSendBitStreamEx(bs, 1, 9, 6) end
+    end)
     selfSend = false
     raknetDeleteBitStream(bs)
+    if not ok then error(err) end
     return true
 end
-
 function PK.ack(win, shown)
     local bs = raknetNewBitStream()
     PK.writeRaw(bs, string.char(220, 66, win, shown and 0x80 or 0))
@@ -372,30 +357,37 @@ local function fmtHours(h)
     return string.format('%d мин', mm)
 end
 
-local function openMenu(needGuard)
+local function closeMenu()
+    if not (PK.weOpened or invOpen) then return true end
+    local wasOpen = invOpen
+    local seq = PK.closeSeq or 0
+    sendCef('inventoryClose')
+    if wasOpen and not waitUntil(function() return (PK.closeSeq or 0) > seq end, 3000) then
+        PK.closePending = true
+        msg('Сервер не подтвердил закрытие инвентаря.')
+        return false
+    end
+    PK.closePending = false
+    PK.weOpened = false
+    invOpen = false
+    PK.win[0x34] = false
+    wait(200)
+    return true
+end
+
+local function openMenu(needGuard, keepOpen)
     local need = (needGuard ~= false)
-    local t0 = clock()
-    if PK.win[0x34] then
-        PK.weOpened = false
-        local tf = clock()
-        sendCef('requestInventoryTab|52')
-        if not waitUntil(function() return foodStamp >= tf end, 2500) then
-            tf = clock()
-            sendCef('requestInventoryTab|52')
-            waitUntil(function() return foodStamp >= tf end, 2500)
-        end
-        wait(300)
-    else
-        local function opened() return PK.win[0x34] or visibleStamp >= t0 end
-        sampSendChat(INVENT_CMD)
-        if not waitUntil(opened, 3000) then
-            sendCef('openInventory|')
-            if not waitUntil(opened, 3000) then
-                msg('Инвентарь не открылся.')
-                return false
-            end
-        end
+    if PK.closePending and not closeMenu() then return false end
+    if not invOpen then
+        local t0 = clock()
         PK.weOpened = true
+        foodSlots = {}
+        sampSendChat(INVENT_CMD)
+        if not waitUntil(function() return invOpen and visibleStamp >= t0 and foodStamp >= t0 end, 5000) then
+            msg('Инвентарь не открылся или сервер не прислал предметы.')
+            closeMenu()
+            return false
+        end
         wait(700)
     end
 
@@ -406,40 +398,36 @@ local function openMenu(needGuard)
     end
     if invStamp < t1 then
         msg('Сервер не прислал список охранников.')
+        closeMenu()
         return false
     end
     if need and not guard then
         msg('Нет заспавненного охранника.')
+        closeMenu()
         return false
     end
     msg('Список охранников получен.')
     wait(200)
+    if not keepOpen then return closeMenu() end
     return true
 end
-
-local function closeMenu()
-    wait(200)
-    if PK.weOpened and PK.win[0x34] then
-        sampSendChat(INVENT_CMD)
-        waitUntil(function() return not PK.win[0x34] end, 2500)
-    end
-    PK.weOpened = false
-end
-
 local function feedOnce()
+    if not openMenu(true, true) then return false end
     local slot = pickSlot()
     if not slot then
         msg('Еда не найдена в инвентаре: ' .. foodName() .. '.')
+        closeMenu()
         return false
     end
     local f = foodSlots[slot]
     local amount = f.amount
     if amount < 0 then amount = 1 end
 
+    local sentAt = clock()
     sendCef(string.format(
         'useItemOnSecurity|{"from":{"amount":%d,"id":0,"slot":%d,"type":1},"id":%d}',
         amount, slot, guard))
-    return true
+    return true, sentAt
 end
 
 local hideGuard, swapTo
@@ -454,9 +442,10 @@ local function feedToFull()
         if not guard then break end
         if satiety and satiety >= 100 then break end
         local before = satiety
-        local tFeed = clock()
-        if not feedOnce() then break end
+        local sent, tFeed = feedOnce()
+        if not sent then break end
         waitUntil(function() return feedAck >= tFeed or notifStamp >= tFeed end, 3000)
+        if not closeMenu() then break end
 
         if farStamp >= tFeed then
             if respawned then msg('Охранник опять далеко, стоп.') break end
@@ -471,9 +460,7 @@ local function feedToFull()
         elseif feedAck >= tFeed then
             fed = fed + 1
             errs = 0
-            local t = clock()
-            sendCef('requestShowingInventory|63')
-            if not waitUntil(function() return invStamp >= t end, 2500) then break end
+            if not openMenu(false) then break end
             if satiety == before then stall = stall + 1 else stall = 0 end
             if stall >= (starved and 3 or 2) then msg('Сытость не меняется, стоп.') break end
             if not (satiety and satiety >= 100) then
@@ -516,12 +503,16 @@ local function clickMenuChoose(id, word)
     waitQuiet(600, 3000)
     for attempt = 1, 5 do
         msg(string.format('Охранник id=%d, попытка %d', id, attempt))
+        if not openMenu(false, true) then break end
         local t = clock()
         sendCef(string.format('selectSecurity|{"id":%d}', id))
         waitUntil(function() return selStamp >= t end, 1500)
         wait(350)
         sendCef(string.format('clickOnMenu|{"id":%d}', id))
-        if waitUntil(function() return dialogDone end, 2500) then ok = true break end
+        local done = waitUntil(function() return dialogDone end, 2500)
+        local closed = closeMenu()
+        if not closed then break end
+        if done then ok = true break end
         waitQuiet(600, 2500)
     end
     dialogWant = nil
@@ -535,9 +526,7 @@ function hideGuard(keepCycle)
         return false
     end
     wait(500)
-    local t = clock()
-    sendCef('requestShowingInventory|63')
-    waitUntil(function() return invStamp >= t end, 2000)
+    if not openMenu(false) then return false end
     if guard == nil then
         msg('Охранник спрятан.')
         starving = false
@@ -569,9 +558,7 @@ function swapTo(target)
     local deadline = clock() + 40
     wait(1500)
     while clock() < deadline do
-        local t1 = clock()
-        sendCef('requestShowingInventory|63')
-        waitUntil(function() return invStamp >= t1 end, 2500)
+        if not openMenu(false) then return false end
         if guard == target or errStamp >= t0 then break end
         wait(2000)
     end
@@ -627,7 +614,7 @@ local function watchTick()
         end
     end)
     if not ok then msg('Ошибка: ' .. tostring(err)) end
-    if visibleStamp >= t0 then closeMenu() end
+    closeMenu()
     busy = false
     S.hideUntil = clock() + 1.2
     if wasOpen then wait(300) win[0] = true end
@@ -745,7 +732,7 @@ local function session(mode, arg)
         end
     end
 
-    if visibleStamp >= tStart then closeMenu() end
+    closeMenu()
     busy = false
     S.hideUntil = clock() + 1.2
     if not S.scriptOn[0] then cycle = false end
@@ -776,6 +763,7 @@ local function handleInventory(data)
     local d = data and data[1] and data[1].data
     if not d then return end
     local action = data[1].action
+    if d.type == 28 or d.type == 30 then selStamp = clock() end
 
     if action == 1 and d.securities then
         local found
@@ -1060,6 +1048,29 @@ function PK.dumpAdd(dir, raw, text)
     if #r > 28 then table.remove(r, 1) end
 end
 function PK.readIn(bs)
+    raknetBitStreamResetReadPointer(bs)
+    local packet = raknetBitStreamReadInt8(bs)
+    local subtype = raknetBitStreamReadInt8(bs)
+    if packet == 220 and subtype == 17 then
+        PK.inSeen = PK.inSeen + 1
+        local ok, text = pcall(function()
+            if raknetBitStreamGetNumberOfBytesUsed(bs) < 9 then return nil end
+            raknetBitStreamIgnoreBits(bs, 32)
+            local length = raknetBitStreamReadInt16(bs)
+            local encoded = raknetBitStreamReadInt8(bs)
+            if length <= 0 or length > 30000 or (encoded ~= 0 and encoded ~= 1) then return nil end
+            if encoded == 1 then return raknetBitStreamDecodeString(bs, length + 1) end
+            return raknetBitStreamReadString(bs, length)
+        end)
+        raknetBitStreamResetReadPointer(bs)
+        if ok and type(text) == 'string' then
+            PK.inOk = PK.inOk + 1
+            return PK.toGame(text, 'utf8')
+        end
+        PK.inFail = PK.inFail + 1
+        return nil
+    end
+    raknetBitStreamResetReadPointer(bs)
     local b, n = PK.bytes(bs)
     if not b or b[1] ~= 220 or b[2] ~= PK.IN_SUB then return nil end
     PK.inSeen = PK.inSeen + 1
@@ -1100,10 +1111,24 @@ local function parseIncoming(bs)
     local find = string.find
     local isInv = find(str, 'nventory', 1, true) and true or false
     local ours = false
+    if find(str, 'event.setActiveView', 1, true) then
+        PK.activeViewKnown = true
+        if str:find('%[%s*null%s*%]') then
+            invOpen = false
+            PK.win[0x34] = false
+            PK.closeSeq = (PK.closeSeq or 0) + 1
+        elseif find(str, 'Inventory', 1, true) then
+            invOpen = true
+            PK.win[0x34] = true
+            visibleStamp = clock()
+        end
+    end
     if find(str, 'setPlayerInventoryVisible', 1, true) then
         if find(str, '[true]', 1, true) then
-            visibleStamp = clock()
-            invOpen = true
+            if not PK.activeViewKnown then
+                visibleStamp = clock()
+                invOpen = true
+            end
         elseif find(str, '[false]', 1, true) then
             invOpen = false
         end
