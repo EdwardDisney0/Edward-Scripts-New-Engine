@@ -2357,7 +2357,7 @@ do
             tier = listed and listed.tier, km = listed and listed.km or 0, payout = listed and listed.payout or 0,
         }
         state.lastPos = nil
-        if state.lastCounter and now - state.lastCounter.time < 3 then state.active.payout = state.lastCounter.value end
+        if state.lastCounter and state.lastCounter.value > 0 and now - state.lastCounter.time < 3 then state.active.payout = state.lastCounter.value end
         if state.lastTimer and now - state.lastTimer.time < 3 then
             state.active.deadline = now + state.lastTimer.seconds
             state.active.timeLimit = state.lastTimer.seconds
@@ -2388,13 +2388,13 @@ do
     end
 
     local function handleNotice(text)
-        local delivered = text:match('\209\131\209\129\208\191\208\181\209\136\208\189\208\190 \208\180\208\190\209\129\209\130\208\176\208\178\208\184\208\187\208\184%s+(.-)%.%s') or text:match('\209\131\209\129\208\191\208\181\209\136\208\189\208\190 \208\180\208\190\209\129\209\130\208\176\208\178\208\184\208\187\208\184%s+(.-)%.')
+        local description = text:match('"description"%s*:%s*"([^"]+)"') or text
+        local delivered = description:match('успешно доставили%s+(.+)')
         if delivered and state.active then
-            state.active.note = delivered
+            state.active.note = trim(delivered:gsub('[%.!%s]+$', ''))
             Orders.completeSoon('delivered')
         end
     end
-
     local function handleSkill(text)
         if not cfg.track.skill then return end
         local ok, data = pcall(Store.decodeJson, extractPayload(text) or '')
@@ -2477,7 +2477,13 @@ do
             local digits = text:match('initializeCounter.-(%d[%d%s]*)%s*\209\128\209\131\208\177')
             if digits then
                 state.lastCounter = {value = parseInt(digits), time = os.clock()}
-                if state.active then state.active.payout = state.lastCounter.value end
+                if state.active then
+                    if state.lastCounter.value > 0 then
+                        state.active.payout = state.lastCounter.value
+                    elseif os.clock() - state.active.pickedAt > 5 then
+                        Orders.completeSoon('counter')
+                    end
+                end
             end
         elseif text:find('customizedCounter.initializeTimerRevert', 1, true) then
             local seconds = tonumber(text:match('initializeTimerRevert.-%[%s*(%d+)'))
@@ -2500,8 +2506,9 @@ do
             raknetBitStreamIgnoreBits(bs, 32)
             local length = raknetBitStreamReadInt16(bs) % 65536
             local encoded = raknetBitStreamReadInt8(bs) % 256
+            if length <= 0 or length > 30000 or (encoded ~= 0 and encoded ~= 1) then return end
             local text
-            if encoded ~= 0 then text = raknetBitStreamDecodeString(bs, length + encoded)
+            if encoded == 1 then text = raknetBitStreamDecodeString(bs, length + 1)
             else text = raknetBitStreamReadString(bs, length) end
             Orders.handleEvent(text)
         elseif packetType == 172 then
@@ -2591,7 +2598,18 @@ do
         raknetBitStreamSetReadOffset(bs, 0)
         raknetBitStreamIgnoreBits(bs, 8)
         local t = raknetBitStreamReadInt8(bs) % 256
-        if t == 63 then
+        if t == 18 then
+            local length = raknetBitStreamReadInt16(bs) % 65536
+            if length <= 0 or length > 30000 then return end
+            local command = raknetBitStreamReadString(bs, length)
+            if command == 'onActiveViewChanged|null' and state.windowOpen then
+                setWindowOpen(false)
+                state.closedAt = -100
+            elseif command:match('^sideMenu%.property%.submit|%d+$') and state.windowOpen then
+                setWindowOpen(false)
+                state.closedAt = -100
+            end
+        elseif t == 63 then
             local iface = raknetBitStreamReadInt8(bs) % 256
             local f1 = raknetBitStreamReadInt32(bs)
             -- f1 = 0: кнопка "закрыть" в списке заказов
@@ -2633,25 +2651,10 @@ do
     end
     Orders.sendCefCommand = sendCefCommand
 
-    -- клик по заказу на мобиле: [220][63][iface u8][f1 i32][f2 i32][len u8][text]
-    -- f1 = 1 (взять), f2 = индекс заказа (с нуля)
-    local MOBILE_CLICK = {iface = 68, f1 = 1}
+    -- Mobile uses the same named order command as the current PC client.
     local function sendMobileClick(index)
-        local ok = pcall(function()
-            local bs = raknetNewBitStream()
-            raknetBitStreamWriteInt8(bs, 220)
-            raknetBitStreamWriteInt8(bs, 63)
-            raknetBitStreamWriteInt8(bs, MOBILE_CLICK.iface)
-            raknetBitStreamWriteInt32(bs, MOBILE_CLICK.f1)
-            raknetBitStreamWriteInt32(bs, index)
-            raknetBitStreamWriteInt8(bs, 0)
-            local sent = raknetSendBitStreamEx(bs, 2, 9, 6)
-            raknetDeleteBitStream(bs)
-            if sent == false then error('send failed') end
-        end)
-        return ok
+        return sendCefCommand('sideMenu.property.submit|' .. index)
     end
-
     function Orders.demoActive() return os.clock() < state.demoUntil end
 
     Orders.lastReason = 'closed'
