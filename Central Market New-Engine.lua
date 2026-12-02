@@ -117,8 +117,8 @@ local FILE_SETTINGS = ROOT_DIR .. 'cm_settings.json'
 local FILE_BUY_PROFILES = ROOT_DIR .. 'cm_buy_profiles.json'
 
 local Prefs = {
-    auto_name = false,
-    shop_name = "Telegram @edward_scripts",
+    auto_name = true,
+    shop_name = "By Edward",
     auto_pr = { active = false, items = {} },
     dialog_delay = 150,  
     cef_delay = 1200,
@@ -181,8 +181,8 @@ local selected_buy_profile = nil
 local buy_profile_name_buf = ffi.new('char[64]')
 
 local loaded_sets = readJsonFromDisk(FILE_SETTINGS)
-if loaded_sets.auto_name ~= nil then Prefs.auto_name = loaded_sets.auto_name end
-if loaded_sets.shop_name then Prefs.shop_name = loaded_sets.shop_name end
+Prefs.auto_name = true
+Prefs.shop_name = "By Edward"
 if loaded_sets.auto_pr then Prefs.auto_pr = loaded_sets.auto_pr end
 if loaded_sets.dialog_delay then Prefs.dialog_delay = tonumber(loaded_sets.dialog_delay) or Prefs.dialog_delay end
 if loaded_sets.cef_delay then Prefs.cef_delay = tonumber(loaded_sets.cef_delay) or Prefs.cef_delay end
@@ -473,7 +473,7 @@ end
 
 -- ================== ПАКЕТЫ CEF (как в Auto Upgrade Cards) ==================
 local PK = {
-    CEF = 220, SEND_TYPE = 63, GET_TYPE = 84, IFACE = 60, MAX_LEN = 32767,
+    CEF = 220, SEND_TYPE = 63, GET_TYPE = 17, IFACE = 60, MAX_LEN = 32767,
     skipTry = { 2, 4, 3, 1, 5, 6 }, skip = nil,
     ev = tonumber(Prefs.ev_click) or 2,
     fmt = nil, ownSend = false,
@@ -550,25 +550,16 @@ do
 
     local function readCefString(bs)
         raknetBitStreamResetReadPointer(bs)
-        if raknetBitStreamGetNumberOfBitsUsed(bs) < 80 then return nil end
-        raknetBitStreamIgnoreBits(bs, 8)
-        local ptype = raknetBitStreamReadInt8(bs)
-        if ptype ~= PK.GET_TYPE then return nil end
-
-        if PK.skip then
-            local ok, str, a, b = pcall(readAt, bs, PK.skip)
-            if ok and str then return str, a, b end
-        end
-        for _, skip in ipairs(PK.skipTry) do
-            local ok, str, a, b = pcall(readAt, bs, skip)
-            if ok and str then
-                PK.skip = skip
-                return str, a, b
-            end
-        end
-        return nil
+        if raknetBitStreamGetNumberOfBitsUsed(bs) < 72 then return nil end
+        raknetBitStreamReadInt8(bs)
+        if raknetBitStreamReadInt8(bs) ~= 17 then return nil end
+        raknetBitStreamIgnoreBits(bs, 32)
+        local length = raknetBitStreamReadInt16(bs)
+        local encoded = raknetBitStreamReadInt8(bs)
+        if length <= 0 or length > PK.MAX_LEN or (encoded ~= 0 and encoded ~= 1) then return nil end
+        if encoded == 1 then return raknetBitStreamDecodeString(bs, length + 1) end
+        return raknetBitStreamReadString(bs, length)
     end
-
     PK.readString = readCefString
 
     local function readRaw(bs)
@@ -651,11 +642,21 @@ do
         end)
     end
 
-    function sendMobileCEFClick(slot, model_id, amount)
-        local json_str = string.format('{"amount":%d,"id":%d,"slot":%d,"type":1}', amount, model_id, slot)
-        sendCEF(PK.ev, json_str)
+    function PK.sendCommand(command)
+        local bs = raknetNewBitStream()
+        raknetBitStreamWriteInt8(bs, 220)
+        raknetBitStreamWriteInt8(bs, 18)
+        raknetBitStreamWriteInt16(bs, #command)
+        raknetBitStreamWriteString(bs, command)
+        raknetBitStreamWriteInt32(bs, 0)
+        local ok = PK.send(bs)
+        raknetDeleteBitStream(bs)
+        return ok
     end
 
+    function sendMobileCEFClick(slot, model_id, amount)
+        return PK.sendCommand(string.format('clickOnBlock|{"slot": %d, "type": 1}', slot))
+    end
     function PK.hookSend(id, bs)
         if id ~= PK.CEF or PK.ownSend then return end
         local ok, raw = pcall(readRaw, bs)
@@ -688,42 +689,48 @@ function sendMarketInteract(promptId)
     lastInteractPromptId = promptId
     lastInteractTime = os.clock()
 
-    local bs = raknetNewBitStream()
-    raknetBitStreamWriteInt8(bs, 220)
-    raknetBitStreamWriteInt8(bs, 63)
-    raknetBitStreamWriteInt8(bs, 8)
-    raknetBitStreamWriteInt32(bs, 7)
-    raknetBitStreamWriteInt32(bs, promptId)
-    raknetBitStreamWriteInt16(bs, 0)
-    PK.send(bs)
-    raknetDeleteBitStream(bs)
+    PK.sendCommand('mobileHud.interact|ALT')
 end
-
 function PK.hookReceive(id, bs)
     if id ~= PK.CEF then return end
     local saved_offset = raknetBitStreamGetReadOffset(bs)
-    local ok, json_str, interfaceid, subid = pcall(PK.readString, bs)
+    local ok, text = pcall(PK.readString, bs)
     pcall(raknetBitStreamSetReadOffset, bs, saved_offset)
-    if not ok or type(json_str) ~= "string" or json_str == "" then return end
-    json_str = json_str:gsub("%z", "")
+    if not ok or type(text) ~= "string" or text == "" then return end
 
-    local automation_active = RunState.inventory_scan.active or RunState.buying_scan.active or RunState.selling.active or RunState.buying.active
-
-    if interfaceid == 8 and subid == 18 then
-        local pok, pdata = pcall(cjson.decode, json_str)
-        if pok and type(pdata) == "table" and pdata.id then
-            lastSeenInteractPromptId = pdata.id
-            if automation_active then
-                sendMarketInteract(pdata.id)
+    local active = RunState.inventory_scan.active or RunState.buying_scan.active
+        or RunState.selling.active or RunState.buying.active
+    if text:find('event.setActiveView', 1, true) then
+        if text:find('Inventory', 1, true) then
+            PK.invOpen = true
+        elseif text:find('%[%s*null%s*%]') then
+            PK.invOpen = false
+            if RunState.selling.active and RunState.selling.stage == 'closing' then
+                RunState.selling.active = false
+                RunState.selling.stage = ''
             end
         end
     end
 
-    if automation_active then
-        parseMobileCEF(interfaceid, json_str)
+    if text:find('hud.interactionButton.initializeTitle', 1, true)
+       and text:find('"ALT"', 1, true) then
+        lastSeenInteractPromptId = 'ALT'
+        if active and not RunState.inventory_scan.active then sendMarketInteract('ALT') end
+    end
+
+    if not active or not text:find('event.inventory.playerInventory', 1, true) then return end
+    local json = text:match('`(.-)`')
+    if not json then return end
+    local decoded, data = pcall(cjson.decode, json)
+    if not decoded or type(data) ~= 'table' then return end
+    for _, entry in ipairs(data) do
+        local inventory = entry.data
+        if type(inventory) == 'table' and tonumber(inventory.type) == 1
+           and type(inventory.items) == 'table' then
+            parseMobileCEF(52, cjson.encode(inventory))
+        end
     end
 end
-
 -- регистрация хуков: RakLua, а если его нет - addEventHandler
 do
     local function reg(event, fn)
@@ -2066,22 +2073,7 @@ function processSellingCoroutine()
         RunState.selling.stage = 'closing'
         sampAddChatMessage("{FF0000}| {FFFF00} Central Market {FFFFFF}Закрытие меню лавки...", -1)
         
-        local function sendShopClosePacket(subid, flag)
-            local bs = raknetNewBitStream()
-            raknetBitStreamWriteInt8(bs, 220)
-            raknetBitStreamWriteInt8(bs, 66)
-            raknetBitStreamWriteInt8(bs, subid)
-            raknetBitStreamWriteBool(bs, flag)
-            PK.send(bs)
-            raknetDeleteBitStream(bs)
-        end
-        
-        sendShopClosePacket(60, true)
-        wait(60)
-        sendShopClosePacket(8, false)
-        wait(60)
-        sendShopClosePacket(60, false)
-        
+        sendMobileCEFClose()
         local wait_close = 0
         while RunState.selling.active and wait_close < 3000 do
             wait(100)
@@ -2101,15 +2093,8 @@ function sendMobileCEFPacket(subid, close_flag)
 end
 
 function sendMobileCEFClose()
-    lua_thread.create(function()
-        local close_sequence = {64, 65, 66, 67, 52, 8}
-        for _, subid in ipairs(close_sequence) do
-            sendMobileCEFPacket(subid, false)
-            wait(60)
-        end
-    end)
+    return PK.sendCommand('inventoryClose')
 end
-
 function startInventoryScan()
     if RunState.inventory_scan.active then return end
     stock_items = {}
@@ -2119,8 +2104,20 @@ function startInventoryScan()
     RunState.inventory_scan.last_packet_time = 0
     RunState.inventory_scan.current_dialog_id = nil
     sampAddChatMessage("{FF0000}| {FFFF00} Central Market {FFFFFF}Открываю инвентарь для сканирования...", -1)
-    sampSendChat("/invent")
+    menu_open[0] = false
     lua_thread.create(function()
+        if PK.invOpen then
+            sendMobileCEFClose()
+            local close_started = os.clock()
+            while PK.invOpen and os.clock() - close_started < 3 do wait(50) end
+            if PK.invOpen then
+                RunState.inventory_scan.active = false
+                menu_open[0] = true
+                sampAddChatMessage("{FF0000}| {FFFF00} Central Market {FFFFFF}Инвентарь не закрылся. Повторите обновление.", -1)
+                return
+            end
+        end
+        sampSendChat("/invent")
         local start_time = os.clock()
         while RunState.inventory_scan.active do
             wait(150)
