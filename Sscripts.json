@@ -197,7 +197,22 @@
   "hashtags": "#лавки #торговля #помощник",
   "image": "",
   "old_file": ""
-}
+},
+    {
+  "name": "Edward Climate",
+  "file": "Edward Climate Mobile.lua",
+  "description": "Настройка и фиксация погоды и времени для мобильной версии",
+  "author": "Edward",
+  "version": "1.1-mobile",
+  "install_type": "moonloader",
+  "telegram": "https://t.me/edward_scripts",
+  "status": "0",
+  "delete": "false",
+  "info": "Edward Climate — настройка визуальной погоды и времени для Android (New Engine).\n\nВозможности:\n• Выбор и фиксация времени суток\n• Выбор и фиксация погоды\n• Автоматическое сохранение и восстановление настроек\n• Возврат серверной погоды и времени\n• Изменения видны только вам\n\nКоманды:\n• /st 12 — установить время 12:00\n• /sw 1 — установить погоду №1\n• /st off — вернуть серверное время\n• /sw off — вернуть серверную погоду\n• /bt — переключить фиксацию времени\n• /bw — переключить фиксацию погоды\n\nКонфиг: config/EdwardClimate_mobile.ini.\nПосле ручного изменения конфига перезагрузите скрипт.\nПеред установкой удалите прежнюю версию Climate, если она установлена.",
+  "hashtags": "#помощник #Хелпер",
+  "image": "",
+  "old_file": ""
+},
     {
       "name": "Box Opener",
       "file": "Box OpenerNew-Engine.lua",
