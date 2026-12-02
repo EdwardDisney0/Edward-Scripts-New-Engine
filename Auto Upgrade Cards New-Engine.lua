@@ -323,16 +323,33 @@ local function sendCEF(cmd, payload)
     ownSend = false
 end
 
+local function sendInventoryCommand(command)
+    local bs = raknetNewBitStream()
+    raknetBitStreamWriteInt8(bs, PACKET_CEF)
+    raknetBitStreamWriteInt8(bs, 18)
+    raknetBitStreamWriteInt16(bs, #command)
+    raknetBitStreamWriteString(bs, command)
+    raknetBitStreamWriteInt32(bs, 0)
+    ownSend = true
+    local ok, err = pcall(function()
+        if raknetSendBitStream then raknetSendBitStream(bs)
+        else raknetSendBitStreamEx(bs, 1, 7, 0) end
+    end)
+    ownSend = false
+    raknetDeleteBitStream(bs)
+    if not ok then error(err) end
+end
+
 local function cefSelect(slot)
-    sendCEF(EV_SELECT, string.format('{"slot":%d,"type":1}', slot))
+    sendInventoryCommand(string.format('rightClickOnBlock|{"slot": %d, "type": 1}', slot))
 end
 
 local function cefUse(slot)
-    sendCEF(EV_USE, string.format('{"action":1,"id":0,"slot":%d,"type":1}', slot))
+    sendInventoryCommand(string.format('inventory.moveItemForce|{"slot": %d, "type": 1, "amount": 1}', slot))
 end
 
 local function cefMove(from, to)
-    sendCEF(EV_MOVE, string.format('{"from":{"amount":1,"id":0,"slot":%d,"type":1},"to":{"slot":%d,"type":1}}', from, to))
+    sendInventoryCommand(string.format('inventory.moveItem|{"from":{"slot":%d,"type":1},"to":{"slot":%d,"type":1}}', from, to))
 end
 
 local function chat(cmd)
@@ -404,7 +421,19 @@ local function setMessage(text, status)
     ui.status  = status or ""
 end
 
+local function closeInventory()
+    if not cef.ifaceOpen then return true end
+    sendInventoryCommand('inventoryClose')
+    if not waitFor(function() return not cef.ifaceOpen end, 3.0, true) then
+        notify("Сервер не подтвердил закрытие инвентаря", "warn")
+        return false
+    end
+    cef.opened, cef.lastData = false, 0
+    return true
+end
+
 local function finish(reason, status)
+    closeInventory()
     state.running, state.stopping = false, false
     signal.result, forceSlot, cef.current = nil, nil, nil
     excluded = {}
@@ -434,14 +463,13 @@ end
 
 local function openInventory()
     waitDialogClosed()
-    if cef.opened and cef.lastData > 0 then return true end
+    if cef.ifaceOpen and cef.opened and cef.lastData > 0 then return true end
 
     for _ = 1, 3 do
         cef.inventory, cef.lastData = {}, 0
         
         if cef.ifaceOpen then
-            chat("/invent")
-            waitFor(function() return not cef.ifaceOpen end, 2.0, true)
+            if not closeInventory() then return false end
             wait(400)
         end
         chat("/invent")
@@ -552,9 +580,10 @@ local function scanInventory()
 
             wait(250)
         end)
+        closeInventory()
         ui.scanning = false
         if ok and good then
-            notify(cef.ifaceOpen and "Уровни обновлены. Закройте инвентарь вручную" or "Уровни видеокарт обновлены", "success", 5)
+            notify("Уровни видеокарт обновлены", "success", 5)
         elseif ok then
             notify("Не все уровни удалось определить", "warn")
         end
@@ -624,6 +653,7 @@ local function worker()
 
             if not waitFor(function() return signal.result ~= nil end, RESULT_TIMEOUT, true) then
                 retries = retries + 1
+                if not closeInventory() then return finish("Не удалось закрыть инвентарь") end
                 cef.opened, cef.lastData, cef.inventory = false, 0, {}
                 if retries >= MAX_RETRIES then return finish("Сервер не ответил на улучшение") end
                 forceSlot = slot
@@ -633,6 +663,7 @@ local function worker()
 
             local res = signal.result
             signal.result = nil
+            if not closeInventory() then return finish("Не удалось закрыть инвентарь") end
             cef.opened, cef.lastData, cef.inventory = false, 0, {}
             if res.kind ~= "error" then errorsInRow = 0 end
 
@@ -809,7 +840,7 @@ local function readAt(bs, skip, needJson)
 
     if not length or not encoded then return nil end
     if length <= 0 or length > MAX_CEF_LEN then return nil end
-    if encoded < 0 or encoded > 8 then return nil end
+    if encoded ~= 0 and encoded ~= 1 then return nil end
 
     local unreadBytes = math.floor(raknetBitStreamGetNumberOfUnreadBits(bs) / 8)
     if unreadBytes <= 0 then return nil end
@@ -817,7 +848,7 @@ local function readAt(bs, skip, needJson)
     local str
     if encoded ~= 0 then
         if unreadBytes < 2 then return nil end
-        str = raknetBitStreamDecodeString(bs, length + encoded)
+        str = raknetBitStreamDecodeString(bs, length + 1)
     else
         if unreadBytes < length then return nil end
         str = raknetBitStreamReadString(bs, length)
@@ -905,12 +936,21 @@ function HK.hookReceivePacket(id, bs)
     if not ok or type(str) ~= "string" then return end
     str = unescapeU(str)
 
+    if str:find('event.setActiveView', 1, true) then
+        if str:find('%[%s*null%s*%]') then
+            cef.ifaceOpen, cef.opened, cef.lastData = false, false, 0
+        elseif str:find('Inventory', 1, true) then
+            cef.ifaceOpen = true
+        end
+    end
+
     if str:find("lvl", 1, true) and str:find('"slot"', 1, true) then
         pcall(parseLevels, str)
     end
 
     
-    if str:find('"type":1,"items"', 1, true) then
+    if str:find('event.inventory.playerInventory', 1, true)
+       and str:find('"type"%s*:%s*1%s*,%s*"items"') then
         if str:find('"max_slot"', 1, true) and str:find('{"slot":0,', 1, true) then cef.inventory = {} end
         pcall(parseInventory, str)
         if str:find('"max_slot"', 1, true) then
