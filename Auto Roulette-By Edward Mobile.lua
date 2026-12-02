@@ -12,8 +12,8 @@ local u8 = encoding.UTF8
 
 -- ===================== КОНСТАНТЫ =====================
 local PACKET_CEF   = 220
-local SEND_TYPE    = 63     -- клиент -> сервер: клик/событие CEF
-local GET_TYPE     = 84     -- сервер -> клиент: JSON
+local SEND_TYPE    = 18     -- клиент -> сервер: клик/событие CEF
+local GET_TYPE     = 17     -- сервер -> клиент: JSON
 local UI_TYPE      = 62     -- сервер -> клиент: открыть/закрыть интерфейс (iface, флаг 0x80 = открыть)
 local IFACE_INV    = 52     -- инвентарь
 local IFACE_ROUL   = 76     -- меню рулетки
@@ -182,28 +182,16 @@ end
 
 local function readCefString(bs)
     raknetBitStreamResetReadPointer(bs)
-    if raknetBitStreamGetNumberOfBitsUsed(bs) < 80 then return nil end
-    raknetBitStreamIgnoreBits(bs, 8)
-    local ptype = raknetBitStreamReadInt8(bs)
-    if ptype ~= GET_TYPE then return nil end
-
-    local okm, _, _, mstr = pcall(parseMobilePacket, bs)
-    if okm and mstr then return mstr end
-
-    if cefSkip then
-        local ok, str = pcall(readAt, bs, cefSkip)
-        if ok and str then return str end
-    end
-    for _, skip in ipairs(SKIP_TRY) do
-        local ok, str = pcall(readAt, bs, skip)
-        if ok and str then
-            cefSkip = skip
-            return str
-        end
-    end
-    return nil
+    if raknetBitStreamGetNumberOfBitsUsed(bs) < 72 then return nil end
+    raknetBitStreamReadInt8(bs)
+    if raknetBitStreamReadInt8(bs) ~= 17 then return nil end
+    raknetBitStreamIgnoreBits(bs, 32)
+    local length = raknetBitStreamReadInt16(bs)
+    local encoded = raknetBitStreamReadInt8(bs)
+    if length <= 0 or length > MAX_CEF_LEN or (encoded ~= 0 and encoded ~= 1) then return nil end
+    if encoded == 1 then return raknetBitStreamDecodeString(bs, length + 1) end
+    return raknetBitStreamReadString(bs, length)
 end
-
 -- Входящий 220/62: [220][62][iface][флаг]  (флаг 0x80 = открыт, 0 = закрыт)
 local function readUi(bs)
     raknetBitStreamResetReadPointer(bs)
@@ -222,8 +210,10 @@ local function parseInventory(str)
             if slot then
                 local item = tonumber(body:match('"item"%s*:%s*(%d+)'))
                 if item then
+                    local previous = cef.inv[slot]
                     cef.inv[slot] = item
-                    cef.amount[slot] = tonumber(body:match('"amount"%s*:%s*(%d+)')) or cef.amount[slot]
+                    cef.amount[slot] = tonumber(body:match('"amount"%s*:%s*(%d+)'))
+                        or (previous == item and cef.amount[slot] or nil)
                 else
                     cef.inv[slot], cef.amount[slot] = nil, nil
                 end
@@ -234,68 +224,41 @@ end
 
 function HK.hookReceivePacket(id, bs)
     if id ~= PACKET_CEF then return end
-
-    local iface, flag = readUi(bs)
-    if iface then
-        local open = flag >= 128
-        if iface == IFACE_INV then
-            cef.invOpen = open
-        else
-            if open then
-                -- любой интерфейс, открывшийся после "использовать" - это меню рулетки
-                if roul.waiting then roul.opened, roul.iface = true, iface end
-            elseif roul.opened then
-                roul.closed = true
-                if roul.takeSent then roul.taken = true end   -- меню закрылось после забора приза
-            end
-        end
-        pcall(raknetBitStreamResetReadPointer, bs)
-        return
-    end
-
-    -- меню предмета приходит как 220/84, iface 52, sub 3: фиксируем сам факт прихода
-    local isMenu = false
-    pcall(function()
-        raknetBitStreamResetReadPointer(bs)
-        raknetBitStreamIgnoreBits(bs, 8)
-        if raknetBitStreamReadInt8(bs) ~= GET_TYPE then return end
-        local a = raknetBitStreamReadInt8(bs) % 256
-        local b = raknetBitStreamReadInt8(bs) % 256
-        if a == IFACE_INV and b == 3 then
-            itemMenu.seq = itemMenu.seq + 1
-            isMenu = true
-        end
-    end)
-
     local ok, str = pcall(readCefString, bs)
     pcall(raknetBitStreamResetReadPointer, bs)
     if not ok or type(str) ~= "string" then return end
 
-    if isMenu then itemMenu.slot = tonumber(str:match('"slot":(%d+)')) end
-
     if str:find(RATE_TEXT, 1, true) or str:find(u8(RATE_TEXT), 1, true) then rate.t = os.clock() end
-
-    -- список призов рулетки (sysName = crate) тоже означает, что меню открылось
-    if roul.waiting and str:find('"sysName":"crate"', 1, true) then roul.opened, roul.ready = true, true end
-
-    if str:find('"type":1,"items"', 1, true) then
-        if str:find('"max_slot"', 1, true) then
-            if str:find('{"slot":0,', 1, true) then cef.inv, cef.amount = {}, {} end
-            pcall(parseInventory, str)
-            cef.lastData = os.clock()
-        else
-            pcall(parseInventory, str)   -- одиночное обновление слота
-            -- приз пришёл в другой слот (слот самой рулетки обновляется при прокрутке)
-            if roul.takeSent then
-                for sl in str:gmatch('"slot"%s*:%s*(%d+)') do
-                    if tonumber(sl) ~= roul.slot then roul.taken = true end
-                end
-            end
+    if str:find('event.setActiveView', 1, true) then
+        if str:find('CrateRoulette', 1, true) then
+            cef.invOpen = false
+            roul.opened, roul.closed = true, false
+        elseif str:find('Inventory', 1, true) then
+            cef.invOpen = true
+        elseif str:find('%[%s*null%s*%]') then
+            cef.invOpen = false
+            roul.opened, roul.closed, roul.ready = false, true, false
         end
     end
-end
+    if str:find('event.crate.roulette.initialize', 1, true) then
+        roul.item = tonumber(str:match('"sysName"%s*:%s*"(%d+)"'))
+        roul.ready = false
+    elseif str:find('event.crate.roulette.finishInitialize', 1, true) then
+        roul.ready = true
+    elseif str:find('event.crate.roulette.onCrateOpen', 1, true) then
+        roul.spinAck = true
+        roul.ready = false
+    elseif str:find('event.crate.roulette.reset', 1, true) then
+        roul.ready, roul.inFlight = true, false
+        if roul.takeSent then roul.taken, roul.returned = true, true end
+    end
 
--- ===================== ОТПРАВКА ПАКЕТОВ =====================
+    if str:find('event.inventory.playerInventory', 1, true)
+       and str:find('"type"%s*:%s*1%s*,%s*"items"') then
+        pcall(parseInventory, str)
+        cef.lastData = os.clock()
+    end
+end
 local function sendBitStream(bs)
     local send = raknetSendBitStreamEx or raknetSendBitStream
     ownSend = true
@@ -304,58 +267,28 @@ local function sendBitStream(bs)
     return ok
 end
 
--- 220/63 (клиент -> сервер): [220][63][iface int8][-1 int32][cmd int32][len int16][json]
-local function sendCEF(cmd, payload)
-    pcall(function()
-        local bs = raknetNewBitStream()
-        raknetBitStreamWriteInt8(bs, PACKET_CEF)
-        raknetBitStreamWriteInt8(bs, SEND_TYPE)
-        raknetBitStreamWriteInt8(bs, IFACE_INV)
-        raknetBitStreamWriteInt32(bs, -1)
-        raknetBitStreamWriteInt32(bs, cmd)
-        raknetBitStreamWriteInt16(bs, #payload)
-        raknetBitStreamWriteString(bs, payload)
-        sendBitStream(bs)
-        raknetDeleteBitStream(bs)
-    end)
+-- 220/18: [220][18][len int16][command][0 int32].
+local function sendCEF(command)
+    local bs = raknetNewBitStream()
+    raknetBitStreamWriteInt8(bs, PACKET_CEF)
+    raknetBitStreamWriteInt8(bs, 18)
+    raknetBitStreamWriteInt16(bs, #command)
+    raknetBitStreamWriteString(bs, command)
+    raknetBitStreamWriteInt32(bs, 0)
+    local ok = sendBitStream(bs)
+    raknetDeleteBitStream(bs)
+    return ok
 end
 
-local function cefSelect(slot)
-    sendCEF(EV_SELECT, string.format('{"slot":%d,"type":1}', slot))
-end
-
-local function cefUse(slot)
-    sendCEF(EV_USE, string.format('{"action":1,"id":0,"slot":%d,"type":1}', slot))
-end
-
--- выбрать слот -> дождаться ответа меню предмета (220/84, iface 52, sub 3) -> "Использовать"
--- (настоящий клиент нажимает "Использовать" через ~0.4-0.5 с после выбора). Вызывать только из потока.
 local function cefUseItem(slot)
-    itemMenu.slot = nil
-    local seq0 = itemMenu.seq
-    cefSelect(slot)
-    local t0 = os.clock()
-    while itemMenu.slot ~= slot and itemMenu.seq == seq0 and os.clock() - t0 < 1.0 do wait(0) end
-    wait(150)
-    cefUse(slot)
+    local amount = cef.amount[slot] or 1
+    return sendCEF(string.format('inventory.moveItemForce|{"slot": %d, "type": 1, "amount": %d}', slot, amount))
 end
 
--- Кнопки меню рулетки: [220][63][76][int32 0][int32 N][int16 0]
--- N = 0 - запустить прокрутку, 1 и 2 - забрать приз / закрыть (как в дампе)
 local function sendRoul(n)
-    pcall(function()
-        local bs = raknetNewBitStream()
-        raknetBitStreamWriteInt8(bs, PACKET_CEF)
-        raknetBitStreamWriteInt8(bs, SEND_TYPE)
-        raknetBitStreamWriteInt8(bs, roul.iface)
-        raknetBitStreamWriteInt32(bs, 0)
-        raknetBitStreamWriteInt32(bs, n)
-        raknetBitStreamWriteInt16(bs, 0)
-        sendBitStream(bs)
-        raknetDeleteBitStream(bs)
-    end)
+    local commands = { [0] = 'crate.roulette.open', [1] = 'crate.roulette.takePrize', [2] = 'crate.roulette.exit' }
+    return sendCEF(commands[n])
 end
-
 -- ===================== ИСХОДЯЩИЕ ПАКЕТЫ =====================
 -- клиент шлёт 220/66: iface + флаг (бит 0x8000 = окно открыто)
 local function readRaw(bs)
@@ -630,6 +563,13 @@ local function waitFor(check, timeout, ignoreStop)
 end
 
 local function finish(text, kind)
+    if roul.opened and not roul.inFlight then
+        sendRoul(2)
+        waitFor(function() return roul.closed end, 3.0, true)
+    elseif cef.invOpen then
+        sendCEF('inventoryClose')
+        waitFor(function() return not cef.invOpen end, 3.0, true)
+    end
     state.elapsed = state.runStart and (os.clock() - state.runStart) or 0
     if state.total > 0 then lastRun.n, lastRun.t, lastRun.v = state.total, state.elapsed, state.virts end
     if state.virts > 0 then text = text .. string.format(". Получено виртов: %s", fmtNum(state.virts)) end
@@ -647,15 +587,23 @@ end
 -- /invent -> ждём все куски инвентаря (пакеты 220/84 с "max_slot")
 local function openInventory(strict)
     waitDialogClosed()
+    if roul.opened then
+        if roul.inFlight then return false end
+        sendRoul(2)
+        if not waitFor(function() return roul.closed end, 3.0, true) then return false end
+        roul.item = nil
+        wait(200)
+    end
     for attempt = 1, 6 do
         if state.stopping then return false end
         if attempt > 1 then setMsg("Открываю инвентарь, попытка " .. attempt .. "...", "info") end
         if cef.invOpen then
-            chat("/invent")
-            waitFor(function() return not cef.invOpen end, 1.5, true)
+            sendCEF('inventoryClose')
+            if not waitFor(function() return not cef.invOpen end, 3.0, true) then return false end
             wait(150)
         end
         cef.lastData = 0
+        cef.inv, cef.amount = {}, {}
         local tReq = os.clock()
         chat("/invent")
         if waitFor(function() return cef.lastData > 0 or rate.t >= tReq end, 3.0) then
@@ -685,50 +633,49 @@ local function findSlot(item)
     return best
 end
 
--- одна рулетка: выбрать -> использовать -> (меню) запустить -> забрать приз -> сразу выйти
+-- Одна прокрутка: открыть меню при необходимости, забрать приз и дождаться reset.
 local function openOne(slot, ri)
     capReset(ri)
-    roul.opened, roul.closed, roul.ready, roul.msg, roul.money = false, false, false, false, 0
-    roul.taken, roul.takeSent, roul.slot = false, false, slot
-    setMsg(string.format("%s: открываю (слот %d)", ROULETTES[ri].name, slot), "info")
-    for attempt = 1, 2 do
+    roul.msg, roul.money = false, 0
+    roul.taken, roul.takeSent, roul.returned, roul.spinAck = false, false, false, false
+    roul.slot = slot
+    setMsg(string.format("%s: прокрутка (слот %d)", ROULETTES[ri].name, slot), "info")
+
+    if not (roul.opened and roul.item == ROULETTES[ri].item and roul.ready) then
+        roul.waiting, roul.ready = true, false
         local tReq = os.clock()
-        roul.waiting = true
-        cefUseItem(slot)
-        waitFor(function() return roul.opened or rate.t >= tReq end, 4.0, true)
-        if roul.opened then break end
+        if not cefUseItem(slot) then roul.waiting = false return false, "Ошибка отправки команды" end
+        local opened = waitFor(function()
+            return (roul.opened and roul.ready and roul.item == ROULETTES[ri].item) or rate.t >= tReq
+        end, 5.0, true)
         roul.waiting = false
         if rate.t >= tReq then return false, RATE_ERR end
-        if attempt == 2 then return false, "Меню рулетки не открылось" end
-        wait(500)
+        if not opened then return false, "Меню рулетки не открылось" end
     end
-    roul.waiting = false
-    waitFor(function() return roul.ready end, 1.0, true)   -- список призов пришёл - меню готово
-    wait(150)
-    cap.open = true                              -- с этого момента пишем сообщения чата
-    sendRoul(0)                                  -- запустить прокрутку
-    wait(math.floor(cfg.anim * 1000))            -- пауза (по умолчанию 0 - сразу)
+
+    cap.open = true
+    roul.inFlight = true
+    if not sendRoul(0) then
+        roul.inFlight = false
+        return false, "Ошибка запуска рулетки"
+    end
+    if not waitFor(function() return roul.spinAck end, 5.0, true) then
+        return false, "Сервер не подтвердил прокрутку"
+    end
+    wait(math.floor(cfg.anim * 1000))
     roul.takeSent = true
     local t0 = os.clock()
-    while os.clock() - t0 < 14 do
-        sendRoul(1)
-        sendRoul(2)
-        if waitFor(function() return roul.taken end, 1.5, true) then
-            -- дожидаемся закрытия меню, иначе следующий /invent не сработает
-            if not waitFor(function() return roul.closed end, 0.6, true) then
-                sendRoul(2)
-                waitFor(function() return roul.closed end, 1.0, true)
-            end
-            -- сообщение о призе должно успеть записаться в статистику до следующего подхода
+    while os.clock() - t0 < 25 do
+        if not sendRoul(1) then return false, "Ошибка получения приза" end
+        if waitFor(function() return roul.returned end, 1.5, true) then
             if not roul.msg and roul.money == 0 then
                 waitFor(function() return roul.msg or roul.money > 0 end, 0.3, true)
             end
             return true
         end
     end
-    return false, "Приз не подтверждён"
+    return false, "Сервер не подтвердил возврат в меню рулетки"
 end
-
 -- рулетки этого типа в инвентаре больше нет (игрок потратил) - пропускаем и идём дальше
 local function outOfStock(ri, r)
     state.skip[ri] = true
@@ -756,7 +703,7 @@ local function worker()
                     .. (state.virts > 0 and string.format("  |  Вирты: +%s", fmtNum(state.virts)) or ""), "info")
 
                 local t0 = os.clock()
-                if not openInventory() then
+                if not (roul.opened and roul.item == r.item and roul.ready) and not openInventory() then
                     if state.stopping then return finish("Остановлено вручную", "info") end
                     return finish("Не удалось открыть инвентарь", "error")
                 end
@@ -775,6 +722,7 @@ local function worker()
                     waitFor(function() return false end, 1.2)
                 elseif not ok then
                     capDiscard()
+                    if roul.inFlight then return finish(err, "error") end
                     -- возможно, рулетки просто закончились - перепроверяем свежий инвентарь
                     local still = false
                     if not state.stopping and openInventory(true) then still = findSlot(r.item) ~= nil end
