@@ -1,5 +1,9 @@
 script_name('OilTime')
 script_author('Edward')
+script_version('1.4')
+local function clockNow()
+    return type(getGameTimer)=='function' and getGameTimer()/1000 or os.clock()
+end
 
 require 'lib.moonloader'
 local imgui    = require 'mimgui'
@@ -10,7 +14,7 @@ local encoding = require 'encoding'
 encoding.default = 'CP1251'
 local u8 = encoding.UTF8
 
-local COOLDOWN       = 18
+local COOLDOWN       = 11
 local STARTUP_IGNORE = 5
 local DUP_WINDOW     = 3
 local DIALOG_ID      = 502
@@ -21,7 +25,7 @@ local SIZE_NAMES = { 'Маленький', 'Стандарт', 'Большой' 
 
 local cfg = inicfg.load({ main = {
     x = -1, y = -1, ix = -1, iy = -1,
-    auto = 1, show = 1, icon = 1, size = 2, font = 100, isize = 68,
+    auto = 1, show = 1, icon = 1, size = 2, font = 100, isize = 68, autoDropTake = 0,
     kdEnd = 0, kdTotal = 1800, kdLimit = 0,
     mx = -99999, my = -99999
 }, tg = {
@@ -30,7 +34,7 @@ local cfg = inicfg.load({ main = {
 
 local V = imgui.ImVec2
 
-local loadTime = os.clock()
+local loadTime = clockNow()
 local endTime  = 0
 local active   = false
 local bought   = 0
@@ -41,6 +45,7 @@ local dirty, lastChange = false, 0
 local show     = imgui.new.bool(tonumber(cfg.main.show) ~= 0)
 local showIcon = imgui.new.bool(tonumber(cfg.main.icon) ~= 0)
 local autoBool = imgui.new.bool(tonumber(cfg.main.auto) ~= 0)
+local autoDropTake = imgui.new.bool(tonumber(cfg.main.autoDropTake or 0) ~= 0)
 local menu     = imgui.new.bool(false)
 local fontPct  = imgui.new.int(math.min(160, math.max(70, tonumber(cfg.main.font) or 100)))
 local sizeIdx  = math.min(3, math.max(1, tonumber(cfg.main.size) or 2))
@@ -60,7 +65,7 @@ end
 
 local function touch()
     dirty = true
-    lastChange = os.clock()
+    lastChange = clockNow()
 end
 
 local function trim(str)
@@ -75,10 +80,9 @@ local function vec(r, g, b, a)
     return imgui.ImVec4(r / 255, g / 255, b / 255, a or 1)
 end
 
--- ===== КД лимита покупок (хранится как реальное время, переживает релог) =====
 local kdEnd   = tonumber(cfg.main.kdEnd) or 0
 local kdTotal = tonumber(cfg.main.kdTotal) or 1800
-local kdLimit = tonumber(cfg.main.kdLimit) or 0     -- 0 = лимит ещё не известен (берём из сообщения сервера)
+local kdLimit = tonumber(cfg.main.kdLimit) or 0     
 if kdEnd <= os.time() then kdEnd = 0 end
 if kdTotal < 60 then kdTotal = 1800 end
 
@@ -92,18 +96,17 @@ local function fmtMS(sec)
     return string.format('%02d:%02d', math.floor(sec / 60), sec % 60)
 end
 
-local kdAnim, kdAnimT = 0, os.clock()
+local kdAnim, kdAnimT = 0, clockNow()
 local function stepKdAnim()
-    local now = os.clock()
+    local now = clockNow()
     local dt  = math.min(0.1, now - kdAnimT)
     kdAnimT = now
     local target = kdLeft() > 0 and 1 or 0
     kdAnim = kdAnim + (target - kdAnim) * math.min(1, dt * 7)
     if math.abs(target - kdAnim) < 0.004 then kdAnim = target end
-    return kdAnim * kdAnim * (3 - 2 * kdAnim)   -- smoothstep
+    return kdAnim * kdAnim * (3 - 2 * kdAnim)   
 end
 
--- ===== Telegram =====
 local copas_ok, copas = pcall(require, 'copas')
 local chttp_ok, chttp = pcall(require, 'copas.http')
 local https_ok, https = pcall(require, 'ssl.https')
@@ -120,7 +123,7 @@ local tgHelp = imgui.new.bool(false)
 local tgHelpFocus = false
 
 local tgQueue = {}
-local tgStatus, tgStatusKind = '', 'info'   -- kind: info | ok | err
+local tgStatus, tgStatusKind = '', 'info'   
 local tgBusy, tgStarted, tgLastSend, tgJob = false, 0, 0, 0
 
 local function urlEnc(str)
@@ -145,7 +148,7 @@ end
 local function tgFinish(job, ok, res)
     if job ~= tgJob then return end
     tgBusy = false
-    tgLastSend = os.clock()
+    tgLastSend = clockNow()
     if ok then
         local good, msg = tgDescribe(res)
         tgStatus, tgStatusKind = msg, good and 'ok' or 'err'
@@ -154,7 +157,6 @@ local function tgFinish(job, ok, res)
     end
 end
 
--- блокирующий запрос (запасной вариант, если copas не сработал)
 local function tgBlocking(job, url)
     if not https_ok then return tgFinish(job, false, 'нет библиотеки ssl.https') end
     https.TIMEOUT = 8
@@ -169,7 +171,7 @@ end
 local function tgStart(url)
     tgJob = tgJob + 1
     local job = tgJob
-    tgBusy, tgStarted = true, os.clock()
+    tgBusy, tgStarted = true, clockNow()
     if tgBackend == 'copas' then
         chttp.TIMEOUT = 15
         copas.addthread(function()
@@ -185,7 +187,6 @@ local function tgStart(url)
     end
 end
 
--- force = true: отправить даже если уведомления выключены (кнопка теста)
 local function tgNotify(text, force)
     if not tgReady() then return false end
     if not force and tonumber(cfg.tg.enabled) == 0 then return false end
@@ -194,20 +195,18 @@ local function tgNotify(text, force)
     return true
 end
 
--- вызывается из main(): шаг copas + очередь отправки
 local function tgPump()
     if tgBusy and tgBackend == 'copas' then pcall(copas.step, 0) end
-    if tgBusy and os.clock() - tgStarted > 25 then
+    if tgBusy and clockNow() - tgStarted > 25 then
         tgFinish(tgJob, false, 'таймаут')
     end
-    if not tgBusy and #tgQueue > 0 and os.clock() - tgLastSend > 1.2 then
+    if not tgBusy and #tgQueue > 0 and clockNow() - tgLastSend > 1.2 then
         local text = table.remove(tgQueue, 1)
         tgStart(string.format('https://api.telegram.org/bot%s/sendMessage?chat_id=%s&text=%s',
             trim(cfg.tg.token), urlEnc(trim(cfg.tg.chatId)), urlEnc(text)))
     end
 end
 
--- позиция окна меню (запоминается)
 local menuX = tonumber(cfg.main.mx) or -99999
 local menuY = tonumber(cfg.main.my) or -99999
 local menuForce = nil
@@ -222,6 +221,7 @@ local function saveConfig()
         cfg.main.iy = math.floor(ipos.y)
     end
     cfg.main.auto = autoBool[0] and 1 or 0
+    cfg.main.autoDropTake = autoDropTake[0] and 1 or 0
     cfg.main.show = show[0] and 1 or 0
     cfg.main.icon = showIcon[0] and 1 or 0
     cfg.main.size = sizeIdx
@@ -260,12 +260,204 @@ local function ensurePos()
     end
 end
 
+local BarrelFlow=(function()
+local M={}
+function M.new(api)
+    local s={phase='idle',job=nil,pressed=false,hint=false,lastPurchase=-100}
+    local function release()
+        if s.pressed then s.pressed=false;pcall(api.press,false)end
+    end
+    function s.cancel(reason,notify)
+        release();s.phase='idle';s.job=nil;s.hint=false
+        if notify and reason then api.notify(reason)end
+    end
+    local function fail(text)s.cancel(text,true)end
+    function s.purchase()
+        if not api.enabled()then return end
+        local now=api.now()
+        if now-s.lastPurchase<3 then return end
+        s.cancel();s.lastPurchase=now
+        s.job={created=now,deadline=now+10};s.phase='queued'
+    end
+    function s.onHint(key)
+        if key=='ALT' and s.job and (s.phase=='dropping' or s.phase=='wait_hint')then s.hint=true end
+    end
+    function s.hideHint()s.hint=false end
+    function s.picked()
+        if s.phase=='wait_pickup'then s.cancel()end
+    end
+    function s.tick()
+        if s.phase=='idle'then return end
+        if not api.enabled()then s.cancel();return end
+        local now=api.now();local j=s.job
+        if now>j.deadline then fail('Автоподбор остановлен: сервер не подтвердил действие.');return end
+        if s.phase=='queued' and now-j.created>=0.20 then
+            local ready,reason=api.canAct()
+            if not ready then if reason then fail(reason)end;return end
+            s.pressed=true
+            local ok,err=pcall(api.press,true)
+            if not ok then fail('Не удалось нажать удар: '..tostring(err));return end
+            j.dropStarted=now;j.position=api.position();s.hint=false;s.phase='dropping'
+        elseif s.phase=='dropping'then
+            local ready,reason=api.canAct()
+            if not ready then s.cancel(reason,reason~=nil);return end
+            if now-j.dropStarted<0.50 then
+                local ok=pcall(api.press,true);if not ok then fail('Ошибка управления ударом.')end
+            else
+                release()
+                if api.pressSeen and not api.pressSeen()then
+                    fail('Синхронизация игрока не отправилась. Автоподбор отменён.');return
+                end
+                j.released=now;j.deadline=now+7;s.phase='wait_hint'
+            end
+        elseif s.phase=='wait_hint' and s.hint and now-j.released>=0.20 then
+            local ready,reason=api.canAct()
+            if not ready then if reason then fail(reason)end;return end
+            local p=api.position()
+            if p and j.position then
+                local dx,dy,dz=p[1]-j.position[1],p[2]-j.position[2],p[3]-j.position[3]
+                if dx*dx+dy*dy+dz*dz>9 then fail('Автоподбор остановлен: вы отошли от места установки бочки.');return end
+            end
+            local ok,result=pcall(api.interact)
+            if not ok or result==false then fail('Не удалось отправить подбор бочки.');return end
+            s.phase='wait_pickup';j.deadline=now+4
+        end
+    end
+    function s.status()
+        return ({idle='Ожидание покупки',queued='Подготовка к установке',dropping='Ставит бочку',
+            wait_hint='Ждёт возможность подобрать бочку',wait_pickup='Ждёт подтверждение подбора'})[s.phase]
+    end
+    return s
+end
+return M
+
+end)()
+local function oilMessage(text)
+    sampAddChatMessage(u8:decode('{FF0000}|{FFFF00} OilTime {FFFFFF}'..text..' {FF0000}By {00FFFF}Edward'),-1)
+end
+local function sendInteraction()
+    local text='mobileHud.interact|ALT'
+    local bs=raknetNewBitStream()
+    local ok,result=pcall(function()
+        raknetBitStreamWriteInt8(bs,220);raknetBitStreamWriteInt8(bs,18)
+        raknetBitStreamWriteInt16(bs,#text);raknetBitStreamWriteString(bs,text)
+        raknetBitStreamWriteInt32(bs,0)
+        return raknetSendBitStream(bs)
+    end)
+    raknetDeleteBitStream(bs)
+    if not ok then return false end
+    return result~=false
+end
+local function localPed()return rawget(_G,'PLAYER_PED') or rawget(_G,'playerPed')end
+local RawInput=(function()
+local ffi=require 'ffi'
+local bit=require 'bit'
+local M={}
+function M.new(now,allowed)
+    local s={active=false,releasePending=false,applied=0,live=nil}
+    function s.press(down)
+        if down then
+            if not s.active then s.applied=0 end
+            s.active=true;s.releasePending=false
+        else
+            if s.active and s.applied>0 then s.releasePending=true end
+            s.active=false
+        end
+    end
+    function s.seen()return s.applied>0 end
+    function s.onPacket(id,bs)
+        if id~=207 then return end
+        local offset
+        if type(raknetBitStreamGetReadOffset)=='function'then
+            local ok,n=pcall(raknetBitStreamGetReadOffset,bs);if ok then offset=n end
+        end
+        local ok,err=pcall(function()
+            local size=raknetBitStreamGetNumberOfBytesUsed(bs)
+            if size~=70 then s.error='Unsupported sync size';return end
+            raknetBitStreamResetReadPointer(bs)
+            local bytes={}
+            for i=1,size do bytes[i]=raknetBitStreamReadInt8(bs)%256 end
+            if bytes[1]~=207 then s.error='Missing sync ID';return end
+            local keys=bytes[6]+bytes[7]*256
+            local position=ffi.new('float[3]')
+            local raw={};for i=8,19 do raw[#raw+1]=string.char(bytes[i])end
+            ffi.copy(position,table.concat(raw),12)
+            s.live={at=now(),weapon=bit.band(bytes[38],63),health=bytes[36],keys=keys,
+                position={tonumber(position[0]),tonumber(position[1]),tonumber(position[2])}}
+            if s.active and not allowed(s.live)then s.press(false)end
+            local patched
+            if s.active then patched=bit.bor(keys,4)
+            elseif s.releasePending then patched=bit.band(keys,bit.bnot(4))end
+            if patched==nil then return end
+            if type(raknetBitStreamSetWriteOffset)~='function'then error('SetWriteOffset is unavailable')end
+            bytes[6]=patched%256;bytes[7]=math.floor(patched/256)
+            
+            raknetBitStreamSetWriteOffset(bs,0)
+            for i=1,size do raknetBitStreamWriteInt8(bs,bytes[i])end
+            if raknetBitStreamGetNumberOfBytesUsed(bs)~=size then error('sync size changed')end
+            raknetBitStreamResetReadPointer(bs)
+            for i=1,5 do raknetBitStreamReadInt8(bs)end
+            local confirmed=raknetBitStreamReadInt8(bs)%256+(raknetBitStreamReadInt8(bs)%256)*256
+            if confirmed~=patched then error('BitStream did not retain key write')end
+            if s.active then s.applied=s.applied+1 else s.releasePending=false end
+        end)
+        if offset~=nil and type(raknetBitStreamSetReadOffset)=='function'then
+            pcall(raknetBitStreamSetReadOffset,bs,offset)
+        else pcall(raknetBitStreamResetReadPointer,bs)end
+        if not ok then s.press(false);s.error=tostring(err)end
+    end
+    return s
+end
+return M
+end)()
+local function inputAllowed(live)
+    return autoDropTake[0] and not menu[0] and isSampAvailable() and not sampIsDialogActive()
+        and live and live.health>0 and live.weapon==0
+end
+local syncInput=RawInput.new(clockNow,inputAllowed)
+do
+    local callback=function(id,bs)syncInput.onPacket(id,bs)end
+    local loaded,R=pcall(require,'RakLua')
+    local events=rawget(_G,'RakLuaEvents')
+    local registered=false
+    if loaded and type(R)=='table' and type(R.registerHandler)=='function' and events and events.OUTGOING_PACKET then
+        local ok,result=pcall(R.registerHandler,events.OUTGOING_PACKET,callback)
+        registered=ok and result~=false
+    end
+    if not registered and type(addEventHandler)=='function'then
+        local ok,result=pcall(addEventHandler,'onSendPacket',callback)
+        registered=ok and result~=false
+    end
+    if not registered then onSendPacket=callback end
+end
+local autoFlow=BarrelFlow.new({
+    now=clockNow,enabled=function()return autoDropTake[0]end,notify=oilMessage,
+    press=syncInput.press,pressSeen=syncInput.seen,
+    canAct=function()
+        local live=syncInput.live
+        local why
+        if not isSampAvailable()then why='game unavailable'
+        elseif menu[0]then why='OilTime menu open'
+        elseif sampIsDialogActive()then why='dialog open'
+        elseif not live or clockNow()-live.at>1 then why='no fresh on-foot packet 207'
+        elseif live.health<=0 then return false,'Автоподбор остановлен: персонаж погиб.'
+        elseif live.weapon~=0 then return false,'Уберите оружие, чтобы поставить бочку.'end
+        if why then
+            return false
+        end
+        return true
+    end,
+    position=function()return syncInput.live and syncInput.live.position end,
+    interact=sendInteraction,
+})
+
 local function startTimer()
-    if os.clock() - loadTime < STARTUP_IGNORE then return end
-    if active and (endTime - os.clock()) > COOLDOWN - DUP_WINDOW then return end
-    endTime = os.clock() + COOLDOWN
+    if clockNow() - loadTime < STARTUP_IGNORE then return end
+    if active and (endTime - clockNow()) > COOLDOWN - DUP_WINDOW then return end
+    endTime = clockNow() + COOLDOWN
     active  = true
     bought  = bought + 1
+    return true
 end
 
 local function isBarrelPurchase(str)
@@ -278,7 +470,6 @@ local function stripColors(s)
     return (s:gsub('{%x%x%x%x%x%x}', ''))
 end
 
--- ищет needle (UTF-8 или CP1251) и возвращает остаток строки после него
 local function findAfter(str, needle)
     for _, n in ipairs({ needle, u8:decode(needle) }) do
         local _, e = str:find(n, 1, true)
@@ -286,8 +477,6 @@ local function findAfter(str, needle)
     end
 end
 
--- "[Ошибка] Можно купить не более 28 бочек за 30 минут. Повторите через 24:40"
--- лимит (28, 14 и т.д.) и окно берутся прямо из сообщения сервера
 local function parseLimit(str)
     if type(str) ~= 'string' then return false end
     str = stripColors(str)
@@ -355,13 +544,44 @@ local function readCefString(bs)
 end
 
 function onReceivePacket(id, bs)
+    if id==32 or id==33 or id==23 then autoFlow.cancel();return end
     if id ~= 220 then return end
     local ok, str = pcall(readCefString, bs)
+    pcall(raknetBitStreamResetReadPointer,bs)
     if not ok then return end
     if handleLimit(str) then return end
     if isBarrelPurchase(str) then
-        startTimer()
+        local accepted=startTimer()
+        if accepted then autoFlow.purchase() end
+    elseif type(str)=='string' then
+        if str:find('hud.interactionButton.initializeTitle',1,true) and str:find('"ALT"',1,true)then
+            autoFlow.onHint('ALT')
+        elseif str:find('cef.hud.updateVisibleComponents',1,true) and not str:find('interactionButton',1,true)then
+            autoFlow.hideHint()
+        end
+        if findAfter(str,'подобрали бочку')then autoFlow.picked()end
+        if str:find('event.inventory.playerInventory',1,true)
+           and str:find('"type"%s*:%s*1%s*[,}]')
+           and (str:find('"item"%s*:%s*8480%s*[,}]') or str:find('"item"%s*:%s*8481%s*[,}]'))then
+            autoFlow.picked()
+        end
     end
+end
+
+do
+    local callback=onReceivePacket
+    local loaded,R=pcall(require,'RakLua')
+    local events=rawget(_G,'RakLuaEvents')
+    local registered=false
+    if loaded and type(R)=='table' and type(R.registerHandler)=='function' and events and events.INCOMING_PACKET then
+        local ok,result=pcall(R.registerHandler,events.INCOMING_PACKET,callback)
+        registered=ok and result~=false
+    end
+    if not registered and type(addEventHandler)=='function'then
+        local ok,result=pcall(addEventHandler,'onReceivePacket',callback)
+        registered=ok and result~=false
+    end
+    if registered then onReceivePacket=nil end
 end
 
 function sampev.onServerMessage(color, text)
@@ -526,7 +746,6 @@ local function put(font, scale, x, y, color, str)
     imgui.PopFont()
 end
 
--- Оверлей таймера
 imgui.OnFrame(function() return show[0] end, function(self)
     local sw, sh = getScreenResolution()
     local ui = uiScale()
@@ -537,7 +756,7 @@ imgui.OnFrame(function() return show[0] end, function(self)
     local F  = fontPct[0] / 100
     local ss = 0.9 * S * F
     local bs = 0.85 * S * F
-    local left = endTime - os.clock()
+    local left = endTime - clockNow()
     local kd   = kdLeft()
     local inKd = kd > 0
     local e    = stepKdAnim()
@@ -585,7 +804,6 @@ imgui.OnFrame(function() return show[0] end, function(self)
         local nw0 = tx + math.max(w1, w2, w3, w4 + 16 * S + w5) + 18 * S
         local nh  = math.max(96 * S, 12 * S + hs + 2 * S + hb + 8 * S + hs + 12 * S)
 
-        -- квадрат КД: плавно выезжает справа, окно расширяется вместе с ним
         local kdS = 0.7 * S * F
         local kdT = 0.72 * ss
         local wk, hk = measure(fontBig, kdS, 'КД')
@@ -642,14 +860,13 @@ imgui.OnFrame(function() return show[0] end, function(self)
     imgui.PopStyleVar(2)
 end)
 
--- Иконка-кнопка на экране (тап = меню, тянуть = переместить)
 imgui.OnFrame(function() return showIcon[0] end, function(self)
     local sw, sh = getScreenResolution()
     local ui = uiScale()
     ensurePos()
     local isz = iconSize[0] * ui
     local k = isz / (68 * ui)
-    local left = endTime - os.clock()
+    local left = endTime - clockNow()
     local kd   = kdLeft()
     local inKd = kd > 0
     local e    = stepKdAnim()
@@ -682,7 +899,6 @@ imgui.OnFrame(function() return showIcon[0] end, function(self)
         drawRing(dl, c, isz / 2 - 5 * k * ui, frac, accU, 3 * k * ui)
         drawBarrel(dl, c.x, c.y, accU, acc, 0.5 * k * ui)
 
-        -- мини-бейдж "КД" в углу иконки
         if e > 0.01 then
             local br = isz * 0.21 * (0.6 + 0.4 * e)
             local bc = V(p.x + isz * 0.76, p.y + isz * 0.24)
@@ -734,9 +950,6 @@ imgui.OnFrame(function() return moveMode end, function(self)
     imgui.End()
 end)
 
--- ===================== МЕНЮ =====================
-
--- заголовок секции с цветной полоской
 local function section(text, rgb)
     rgb = rgb or { 245, 166, 35 }
     local ui = uiScale()
@@ -748,7 +961,6 @@ local function section(text, rgb)
     imgui.TextColored(vec(175, 178, 195), text)
 end
 
--- прокрутка перетаскиванием (тач) + защита от случайных нажатий после скролла
 local function newScroller()
     return { track = false, scrolled = false, wasDown = false, startY = 0, held = false }
 end
@@ -799,7 +1011,6 @@ local function scrollUpdate(sc, ui, blocked)
     end
 end
 
--- Красивая карточка "Статус покупки"
 local function drawStatusCard(ui)
     local dl = imgui.GetWindowDrawList()
     local p  = imgui.GetCursorScreenPos()
@@ -807,7 +1018,7 @@ local function drawStatusCard(ui)
     local H  = 150 * ui
 
     local kd   = kdLeft()
-    local left = endTime - os.clock()
+    local left = endTime - clockNow()
     local state = (kd > 0) and 'kd' or ((active and left > 0) and 'cd' or 'ready')
 
     local rgb = ({ kd = { 235, 85, 85 }, cd = { 245, 166, 35 }, ready = { 60, 208, 112 } })[state]
@@ -900,7 +1111,6 @@ local function tgApply()
     touch()
 end
 
--- вставка из буфера обмена в поле ввода
 local function pasteInto(buf, size)
     local ok, txt = pcall(imgui.GetClipboardText)
     txt = ok and trim(txt) or ''
@@ -1005,7 +1215,6 @@ imgui.OnFrame(function() return menu[0] and not moveMode end, function(self)
         local pad  = imgui.GetStyle().WindowPadding
         local sp   = imgui.GetStyle().ItemSpacing.x
 
-        -- не даём утащить меню за пределы экрана, запоминаем позицию
         local mp, ms = imgui.GetWindowPos(), imgui.GetWindowSize()
         local nx = math.max(100 * ui - ms.x, math.min(mp.x, sw - 100 * ui))
         local ny = math.max(0, math.min(mp.y, sh - 60 * ui))
@@ -1017,7 +1226,6 @@ imgui.OnFrame(function() return menu[0] and not moveMode end, function(self)
             touch()
         end
 
-        -- шапка (за неё можно перетаскивать меню)
         local hdrStart = imgui.GetCursorPos()
         imgui.PushFont(fontBig)
         imgui.TextColored(vec(245, 166, 35), 'OilTime')
@@ -1060,6 +1268,14 @@ imgui.OnFrame(function() return menu[0] and not moveMode end, function(self)
         if chk('Автопокупка бочки', autoBool) then
             if not autoBool[0] then pending = false end
             touch()
+        end
+        if chk('Авто поставить и забрать бочку', autoDropTake) then
+            if not autoDropTake[0] then autoFlow.cancel() end
+            touch()
+        end
+        if autoDropTake[0] then
+            imgui.TextWrapped(autoFlow.status())
+            imgui.TextWrapped('После покупки: удар, затем подбор. Нужно стоять рядом, без оружия; меню закрыть.')
         end
         imgui.Separator()
 
@@ -1139,7 +1355,6 @@ imgui.OnFrame(function() return menu[0] and not moveMode end, function(self)
     imgui.End()
 end)
 
--- Справка: как создать бота, найти токен и ID
 imgui.OnFrame(function() return tgHelp[0] and menu[0] and not moveMode end, function(self)
     local sw, sh = getScreenResolution()
     local ui = uiScale()
@@ -1220,7 +1435,7 @@ imgui.OnFrame(function() return tgHelp[0] and menu[0] and not moveMode end, func
 end)
 
 function onScriptTerminate(scr, quitGame)
-    if scr == thisScript() then saveConfig() end
+    if scr == thisScript() then autoFlow.cancel(); saveConfig() end
 end
 
 function main()
@@ -1259,8 +1474,9 @@ function main()
     sampAddChatMessage(u8:decode('{FF0000}|{FFFF00} OilTime {FFFFFF}команда  {c0c0c0}/oilauto {FFFFFF}- вкл/выкл автопокупку, {c0c0c0}/oilkd {FFFFFF}- узнать КД {FF0000}By {00FFFF}Edward'), -1)
 
     while true do
-        wait(30)
-        if active and os.clock() >= endTime then
+        wait(0)
+        autoFlow.tick()
+        if active and clockNow() >= endTime then
             active = false
         end
         tgPump()
@@ -1275,8 +1491,9 @@ function main()
             pending = false
             sampSendDialogResponse(DIALOG_ID, 1, -1, '')
         end
-        if dirty and os.clock() - lastChange > 1 then
+        if dirty and clockNow() - lastChange > 1 then
             saveConfig()
         end
     end
 end
+
