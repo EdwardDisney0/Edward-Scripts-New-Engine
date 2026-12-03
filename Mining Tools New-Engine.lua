@@ -1,6 +1,6 @@
 script_name('Mining Tools')
 script_author('Edward')
-script_version('2.7.0-mobile')
+script_version('2.7.1-mobile-perf')
 
 local dlstatus = (select(2, pcall(require, 'moonloader')) or {}).download_status or {}
 
@@ -8,6 +8,7 @@ local IS_MOBILE = (MONET_VERSION ~= nil)
 local imgui    = require 'mimgui'
 local encoding = require 'encoding'
 local ffi      = require 'ffi'
+IS_MOBILE = IS_MOBILE or (ffi.os == 'Linux' and (ffi.arch == 'arm64' or ffi.arch == 'arm'))
 local bit      = require 'bit'
 local sampev   = require 'samp.events'
 local json
@@ -1007,6 +1008,7 @@ local function fitScale()
 end
 local originX, originY, drawList = 0, 0, nil
 local Font, iconFonts = {}, {}
+local paintAlpha = 1
 local glyphRanges, faRanges
 
 local Palette = {
@@ -1032,7 +1034,7 @@ end
 local function toScreen(x, y) return poolVec(originX + x * SCALE, originY + y * SCALE) end
 
 local function rgba(hex, a)
-    a = a or 1
+    a = (a or 1) * paintAlpha
     if a < 0 then a = 0 elseif a > 1 then a = 1 end
     return floor(a * 255 + 0.5) * 16777216 + (hex % 256) * 65536
         + (floor(hex / 256) % 256) * 256 + floor(hex / 65536) % 256
@@ -1074,6 +1076,11 @@ local nativeGradient
 do
     local ok, f = pcall(function() return imgui.ShadeVertsLinearColorGradientKeepAlpha end)
     if ok and f then nativeGradient = f end
+    if not nativeGradient then
+        -- Declared by the bundled mimgui 1.92 cimgui API, but not exposed by its Lua wrapper.
+        local found, fn = pcall(function() return ffi.C.igShadeVertsLinearColorGradientKeepAlpha end)
+        if found then nativeGradient = fn end
+    end
 end
 
 local function applyGradient(vs, x0, y0, x1, y1, h0, h1)
@@ -1086,11 +1093,14 @@ local function applyGradient(vs, x0, y0, x1, y1, h0, h1)
     local ax, ay = originX + x0 * SCALE, originY + y0 * SCALE
     local gx, gy = (x1 - x0) * SCALE, (y1 - y0) * SCALE
     local len2 = gx * gx + gy * gy
+    local r0, g0, b0 = floor(h0 / 65536) % 256, floor(h0 / 256) % 256, h0 % 256
+    local dr, dg, db = floor(h1 / 65536) % 256 - r0, floor(h1 / 256) % 256 - g0, h1 % 256 - b0
     local data = drawList.VtxBuffer.Data
     for i = vs, ve - 1 do
         local v = data[i]
         local t = len2 > 0 and clamp(((v.pos.x - ax) * gx + (v.pos.y - ay) * gy) / len2, 0, 1) or 0
-        v.col = floor(v.col / 16777216) % 256 * 16777216 + rgba(mixColor(h0, h1, t)) % 16777216
+        v.col = floor(v.col / 16777216) % 256 * 16777216
+            + floor(b0 + db * t + 0.5) * 65536 + floor(g0 + dg * t + 0.5) * 256 + floor(r0 + dr * t + 0.5)
     end
 end
 
@@ -1170,22 +1180,36 @@ end
 local function drawText(font, str, x, base, col, align)
     str = toUtf8(str)
     local fp = font.f
-    if fp then imgui.PushFont(fp) end
+    if fp then imgui.PushFont(fp, font.size) end
     local px = originX + x * SCALE
     if align then
-        local w = imgui.CalcTextSize(str).x
+        font.widths = font.widths or {}
+        local w = font.widths[str]
+        if not w then
+            w = imgui.CalcTextSize(str).x
+            font.widthCount = (font.widthCount or 0) + 1
+            if font.widthCount > 256 then font.widths = {};font.widthCount = 1 end
+            font.widths[str] = w
+        end
         px = align == 'c' and px - w / 2 or px - w
     end
-    drawList:AddText(poolVec(px, originY + base * SCALE - fontAscent()), col, str)
+    if not font.ascent then font.ascent = fontAscent() end
+    drawList:AddText(poolVec(px, originY + base * SCALE - font.ascent), col, str)
     if fp then imgui.PopFont() end
 end
 
 local function textWidth(font, str)
     str = toUtf8(str)
     local fp = font.f
-    if fp then imgui.PushFont(fp) end
+    font.widths = font.widths or {}
+    local cached = font.widths[str]
+    if cached then return cached / SCALE end
+    if fp then imgui.PushFont(fp, font.size) end
     local w = imgui.CalcTextSize(str).x
     if fp then imgui.PopFont() end
+    font.widthCount = (font.widthCount or 0) + 1
+    if font.widthCount > 256 then font.widths = {};font.widthCount = 1 end
+    font.widths[str] = w
     return w / SCALE
 end
 
@@ -1533,7 +1557,7 @@ function drawEditBox(id, x, y, w, h, display, raw, onCommit, font)
         return
     end
     local fp = font.f
-    if fp then imgui.PushFont(fp) end
+    if fp then imgui.PushFont(fp, font.size) end
     local curText = ffi.string(editState.buf)
     local tw = imgui.CalcTextSize(curText).x
     if curText ~= '' and curText == editState.initial then
@@ -1543,6 +1567,7 @@ function drawEditBox(id, x, y, w, h, display, raw, onCommit, font)
     imgui.PushStyleColor(imgui.Col.FrameBg, COL_CLEAR)
     imgui.PushStyleColor(imgui.Col.FrameBgHovered, COL_CLEAR)
     imgui.PushStyleColor(imgui.Col.FrameBgActive, COL_CLEAR)
+    COL_TEXT.w = paintAlpha
     imgui.PushStyleColor(imgui.Col.Text, COL_TEXT)
     imgui.PushStyleColor(imgui.Col.TextSelectedBg, COL_SELECTION)
     imgui.PushStyleVarVec2(imgui.StyleVar.FramePadding,
@@ -1908,15 +1933,6 @@ local function drawSidebar()
     drawSidebarFooterImpl()
 end
 
-local function fadeVertices(vs, a)
-    if a >= 0.999 then return end
-    local data = drawList.VtxBuffer.Data
-    for i = vs, drawList.VtxBuffer.Size - 1 do
-        local c = data[i].col
-        data[i].col = c % 16777216 + floor(floor(c / 16777216) * a + 0.5) * 16777216
-    end
-end
-
 local HINTS = {
     threshold = {
         title = 'Заливка жидкости', icon = 'droplet', col = 0x2EB8FF,
@@ -2013,13 +2029,14 @@ local function hintBody(t, x, y, w, draw)
 end
 
 local function drawHint(t, ax, ay, above, a)
+    local parentAlpha = paintAlpha
+    paintAlpha = parentAlpha * a
     local pad = 16
     local w = clamp(hintWidth(t) + pad * 2, 340, 500)
     local h = 68 + hintBody(t, 0, 0, w - pad * 2, false) + 4
     local x = clamp(ax, 12, WIN_W - w - 12)
     local y = clamp(above and (ay - h - 8) or ay, 90, WIN_H - h - 12) + (1 - a) * 8
 
-    local vs = drawList.VtxBuffer.Size
     glowRoundRect(x, y, w, h, 14, t.col, 0.12, 10)
     gradientRoundRect(x, y, w, h, 0x0F1520, 0x090D15, 0.98, 'v', 14)
     strokeRoundRect(x, y, w, h, rgba(t.col, 0.38), 14)
@@ -2031,7 +2048,7 @@ local function drawHint(t, ax, ay, above, a)
     drawText(Font.bold16, t.title, x + pad + 38, y + 36, rgba(Palette.white))
     drawHLine(x + pad, x + w - pad, y + 56, rgba(Palette.divider))
     hintBody(t, x + pad, y + 68, w - pad * 2, true)
-    fadeVertices(vs, a)
+    paintAlpha = parentAlpha
 end
 
 local function drawMining()
@@ -2380,11 +2397,11 @@ local function drawWindow()
     local ok, err = pcall(function()
         local p = imgui.GetWindowPos()
         local e = windowFade * windowFade * (3 - 2 * windowFade)
+        paintAlpha = e
         originX, originY = p.x, p.y + (1 - e) * 22
         drawList = imgui.GetWindowDrawList()
         frameDelta = imgui.GetIO().DeltaTime
         inputLocked = not state.window[0]
-        local vs0 = drawList.VtxBuffer.Size
         currentHint = nil
         fillRoundRect(0, 0, WIN_W, WIN_H, rgba(Palette.bg), 14)
         drawHeader()
@@ -2402,8 +2419,8 @@ local function drawWindow()
         if currentHint then shownHint = currentHint end
         local hintAlpha = animate('tipfade', currentHint and 1 or 0, 16)
         if hintAlpha > 0.01 and shownHint then drawHint(shownHint[1], shownHint[2], shownHint[3], shownHint[4], hintAlpha) end
-        fadeVertices(vs0, e)
     end)
+    paintAlpha = 1
     imgui.End()
 
     if not ok then
@@ -2473,13 +2490,12 @@ function drawToasts()
             local leave = clamp((age - (TOAST_LIFE - 0.5)) / 0.5, 0, 1)
             local eout = leave ^ 3
             local a = ein * (1 - eout)
+            paintAlpha = a
             local slide = (1 - ein) * 46 + eout * 36
 
             local col = TOAST_COLORS[t.kind] or TOAST_COLORS.ok
             local x = margin + (maxW - g.w) / 2
             local y = winH - room - margin - t.off - g.h + slide
-            local vs = drawList.VtxBuffer.Size
-
             glowRoundRect(x, y, g.w, g.h, 14, col, 0.10, 10)
             gradientRoundRect(x, y, g.w, g.h, 0x0F1520, 0x090D15, 0.98, 'v', 14)
             strokeRoundRect(x, y, g.w, g.h, rgba(col, 0.38), 14)
@@ -2502,9 +2518,10 @@ function drawToasts()
             fillRoundRect(bx, y + g.h - 9, bw, 2, rgba(0xFFFFFF, 0.06), 1)
             if frac > 0.01 then fillRoundRect(bx, y + g.h - 9, bw * frac, 2, rgba(col, 0.85), 1) end
 
-            fadeVertices(vs, a)
+            paintAlpha = 1
         end
     end)
+    paintAlpha = 1
     imgui.End()
 end
 end
@@ -2535,25 +2552,38 @@ imgui.OnInitialize(function()
         local okf, win = pcall(getFolderPath, 0x14)
         if okf and win then searchDirs = { win .. '\\' } end
     end
+    local dynamicFonts = false
+    if IS_MOBILE then dynamicFonts = pcall(function() return ffi.C.igGetFontBaked end) end
+    local loadedFonts = {}
     local function addFontFile(path, size, rng)
+        -- ImGui 1.92 supports several sizes from one font source; do not add 18 copies.
+        if dynamicFonts then
+            if loadedFonts[path] then return loadedFonts[path] end
+            rng = ranges
+        end
         local list = { u8(path) }
         if list[1] ~= path then list[2] = path end
         for _, p in ipairs(list) do
             local ok, f = pcall(fonts.AddFontFromFileTTF, fonts, p, size, nil, rng)
-            if ok and f ~= nil then return f end
+            if ok and f ~= nil then
+                if dynamicFonts then loadedFonts[path] = f end
+                return f
+            end
         end
     end
     local function loadFontFile(file, em, fallback, rng)
         rng = rng or ranges
         if doesFileExist(dir .. file) then
-            local f = addFontFile(dir .. file, em * (file:find('Montserrat') and 1.219 or 1.21) * SCALE, rng)
-            if f then return { f = f } end
+            local px = em * (file:find('Montserrat') and 1.219 or 1.21) * SCALE
+            local f = addFontFile(dir .. file, px, rng)
+            if f then return { f = f, size = dynamicFonts and px or nil } end
         end
         for _, folder in ipairs(searchDirs) do
             for _, fb in ipairs(fallback) do
                 if doesFileExist(folder .. fb) then
-                    local f = addFontFile(folder .. fb, em * 1.33 * SCALE, rng)
-                    if f then return { f = f } end
+                    local px = em * 1.33 * SCALE
+                    local f = addFontFile(folder .. fb, px, rng)
+                    if f then return { f = f, size = dynamicFonts and px or nil } end
                 end
             end
         end
@@ -2672,13 +2702,6 @@ function main()
         if not isListOpen() then
             setCursor(true)
             notify('Только в подвале майнинга', { 'Основной функционал работает', 'только в подвале майнинга.' }, 'warn')
-        end
-    end)
-
-    lua_thread.create(function()
-        wait(4000)
-        if state.fontMissing then
-            chat('{FFAA00}не найден шрифт с кириллицей. Положи arial.ttf в moonloader/resource/fonts/ или Inter-*.ttf в resource/mining_tools/')
         end
     end)
 
