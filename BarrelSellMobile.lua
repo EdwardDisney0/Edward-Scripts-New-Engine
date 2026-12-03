@@ -1,5 +1,6 @@
 script_name('BarrelSell')
 script_author('Edward')
+script_version('3.2-mobile-cef18')
 
 pcall(require, 'lib.moonloader')
 local imgui    = require 'mimgui'
@@ -7,6 +8,65 @@ local sampev   = require 'samp.events'
 local inicfg   = require 'inicfg'
 local encoding = require 'encoding'
 local ffi      = require 'ffi'
+local InventoryScanner=(function()
+local ok,json=pcall(require,'dkjson')
+if not ok then ok,json=pcall(require,'cjson')end
+local Scanner={}
+function Scanner.now()
+    return type(getGameTimer)=='function' and getGameTimer()/1000 or os.clock()
+end
+function Scanner.new()
+    local scan={items={},seen={},count=0,max=nil,last=nil,started=Scanner.now()}
+    function scan.complete()
+        if not scan.max then return false end
+        for slot=0,scan.max-1 do if not scan.seen[slot]then return false end end
+        return true
+    end
+    function scan.update(text)
+        if not ok or type(text)~='string' or not text:find('event.inventory.playerInventory',1,true)then return false end
+        local payload=text:match('`(%[.*%])`') or text:match("'(%[.*%])'")
+        if not payload then return false end
+        local decoded,records=pcall(json.decode,payload)
+        if not decoded or type(records)~='table'then return false end
+        local got=false
+        for _,record in ipairs(records)do
+            local data=type(record)=='table' and record.data
+            if type(record)=='table' and (record.action==0 or record.action==2)
+                and type(data)=='table' and tonumber(data.type)==1 and type(data.items)=='table'then
+                local max=tonumber(data.max_slot)
+                if max and max>=0 and max==math.floor(max)then scan.max=max end
+                for _,row in ipairs(data.items)do
+                    local slot=type(row)=='table' and tonumber(row.slot)
+                    if slot and slot>=0 and slot==math.floor(slot)then
+                        if not scan.seen[slot]then scan.count=scan.count+1;scan.seen[slot]=true end
+                        local available=tonumber(row.available)
+                        scan.items[slot]=(available==nil or available==1) and tonumber(row.item) or nil
+                        got=true
+                    end
+                end
+            end
+        end
+        if got then scan.last=Scanner.now() end
+        return got
+    end
+    function scan.find()
+        local best
+        for slot,item in pairs(scan.items)do
+            if (item==8480 or item==8481) and (not best or slot<best)then best=slot end
+        end
+        return best,best and scan.items[best]
+    end
+    function scan.ready()
+        local now=Scanner.now()
+        if scan.last and scan.complete() and now-scan.last>=0.15 then return true end
+        -- Without capacity metadata, keep receiving the whole request window.
+        return now-scan.started>=8
+    end
+    return scan
+end
+return Scanner
+
+end)()
 encoding.default = 'CP1251'
 local U8lib = encoding.UTF8
 
@@ -154,6 +214,66 @@ local BTN_X, BTN_Y = 0.92, 0.06      -- кнопка меню (доля экра
 -- всё про кнопку "достать бочку" держим в одной таблице (в Lua лимит 200 локальных переменных)
 local BX = { SX = 0.92, SY = 0.20, tok = nil, seq = 0, dirty = false, ann = false,
              tpl = {}, inv = { items = {}, stamp = 0 } }
+BX.silent=(function()
+local Silent={}
+function Silent.new(now)
+    local s={scope=nil,issuing=false}
+    function s.begin(token)s.scope={token=token,deadline=now()+9,confirmed=false,ending=false}end
+    function s.cancel()s.scope=nil end
+    function s.manualCommand(command)
+        if s.scope and not s.issuing and type(command)=='string' and command:lower():match('^/?invent%s*$')then
+            s.cancel();return true
+        end
+        return false
+    end
+    function s.finish()
+        local scope=s.scope
+        if not scope or scope.ending then return false end
+        scope.ending=true;scope.deadline=now()+0.8
+        return scope.confirmed
+    end
+    function s.filter(text,token,enabled)
+        local scope=s.scope
+        if not scope then return false end
+        if not enabled or now()>scope.deadline or (not scope.ending and scope.token~=token)then
+            s.cancel();return false
+        end
+        if text:find('event.setActiveView',1,true)then
+            local view=text:match('%[%s*"([^"]+)"%s*%]')
+            if view=='Inventory'then scope.confirmed=true;return true end
+            if view then s.cancel();return false,true end
+        elseif text:find('event.inventory.setPlayerInventoryVisible',1,true)then
+            if text:match('%[%s*true%s*%]')then scope.confirmed=true;return true end
+        elseif scope.confirmed and text:find('cef.toggleServerCursor',1,true)then
+            if text:match('%[%s*true%s*[,]%s*true%s*%]')then return true end
+        elseif scope.confirmed and text:find('cef.hud.updateVisibleComponents',1,true)then
+            local compact=text:gsub('%s+','')
+            if compact:find('[[]]',1,true)then return true end
+        end
+        -- Inventory data, notifications, normal cursor release and HUD updates pass through.
+        return false
+    end
+    return s
+end
+return Silent
+
+end)().new(InventoryScanner.now)
+
+function BX.finishSilent()
+    if not BX.silent.finish()then return end
+    local bs=raknetNewBitStream()
+    local command='inventoryClose'
+    pcall(function()
+        raknetBitStreamWriteInt8(bs,220);raknetBitStreamWriteInt8(bs,18)
+        raknetBitStreamWriteInt16(bs,#command);raknetBitStreamWriteString(bs,command)
+        raknetBitStreamWriteInt32(bs,0);raknetSendBitStream(bs)
+    end)
+    raknetDeleteBitStream(bs)
+end
+
+function sampev.onSendCommand(command)
+    if BX.silent.manualCommand(command)then BX.tok=nil end
+end
 
 pcall(function() if createDirectory then createDirectory(getWorkingDirectory() .. '/config') end end)
 
@@ -800,231 +920,71 @@ local function handleLimitMsg(str)
 end
 
 -- ===================== ИНВЕНТАРЬ И КНОПКА "ДОСТАТЬ БОЧКУ" =====================
--- Кнопка: /invent -> сервер присылает инвентарь кусками (type 1) -> берём слот с бочкой (8480/8481)
--- -> шлём пакеты "выбрать слот" и "использовать" (как делает сам клиент) -> ждём уведомление о продаже
--- ("Вы успешно продали бочку...") -> повторяем, пока бочки не кончатся или не упрёмся в лимит.
--- Формат пакетов 220/63 скрипт копирует с настоящих: один раз достань бочку из инвентаря руками,
--- он запомнит (и сохранит в config/BarrelSell.pkt).
--- BX.inv.items[слот] = ID предмета, inv.stamp - когда пришёл последний кусок инвентаря
--- BX.seq - сколько раз пришло уведомление о продаже, BX.tpl.sel / BX.tpl.use - записанные пакеты,
--- BX.tok не nil, пока идёт "достать бочки"
+-- Полный сбор type 1, скрытое открытие только для своей команды /invent.
+-- Активация по подтверждённому логу: 220/18 rightClickOnBlock -> inventory.moveItemForce.
+-- Старые шаблоны 220/63 и config/BarrelSell.pkt больше не используются.
+
 do
-local PKT_FILE   = getWorkingDirectory() .. '/config/BarrelSell.pkt'
-local inv, tpl   = BX.inv, BX.tpl
-local sendingOwn = false
-
-function BX.parse(str)
-    local got = false
-    for ty, items in str:gmatch('"type"%s*:%s*(%d+)%s*,%s*"items"%s*:%s*(%b[])') do
-        if tonumber(ty) == 1 then
-            for obj in items:gmatch('%b{}') do
-                local slot = tonumber(obj:match('"slot"%s*:%s*(%d+)'))
-                if slot then
-                    inv.items[slot] = tonumber(obj:match('"item"%s*:%s*(%d+)'))
-                    got = true
-                    if inv.max and slot >= inv.max - 1 then inv.done = os.clock() end
-                end
-            end
-        end
-    end
-    local mx = tonumber(str:match('"max_slot"%s*:%s*(%d+)'))
-    if mx then inv.max = mx end
-    if got then inv.stamp = os.clock() end
+local inv=BX.inv
+inv.scan=InventoryScanner.new()
+local Modern=(function()
+local Modern={}
+function Modern.command(kind,slot)
+    slot=tonumber(slot)
+    if not slot or slot<0 or slot~=math.floor(slot)then return nil,'неверный слот бочки' end
+    if kind=='sel'then return ('rightClickOnBlock|{"slot": %d, "type": 1}'):format(slot)end
+    if kind=='use'then return ('inventory.moveItemForce|{"slot": %d, "type": 1, "amount": 1}'):format(slot)end
+    return nil,'неизвестное действие инвентаря'
 end
-
-local function nextBarrelSlot()
-    local best
-    for slot, item in pairs(inv.items) do
-        if BARREL_IDS[item] and (not best or slot < best) then best = slot end
-    end
-    return best
-end
-
-local function bytesStr(b) return string.char(unpack(b)) end
-
--- клиент сам шлёт 220/63 с пустой строкой "" при открытии инвентаря: берём из него заголовок
--- (строка идёт после u16-длины, после строки 1 байт хвоста)
-local function findEmpty(b)
-    local n = #b
-    for i = 3, n - 2 do
-        if b[i] == 34 and b[i + 1] == 34 and i + 1 == n - 1 and b[i - 2] + b[i - 1] * 256 == 2 then
-            return i, i + 1
-        end
-    end
-end
-
-local function setTpl(k, b, p, r, c)
-    local js, je
-    if k == 'hdr' then js, je = findEmpty(b) else js, je = bytesStr(b):find('%b{}') end
-    if not js then return false end
-    local old = tpl[k]
-    local same = old ~= nil and #old.b == #b
-    if same then
-        for i = 1, #b do
-            if old.b[i] ~= b[i] then same = false break end
-        end
-    end
-    tpl[k] = { b = b, js = js, je = je, p = p, r = r, c = c }
-    return true, not same
-end
-
-function BX.save()
-    BX.dirty = false
-    local ok, f = pcall(io.open, PKT_FILE, 'w')
-    if not ok or not f then return end
-    for _, k in ipairs({ 'sel', 'use', 'hdr' }) do
-        local t = tpl[k]
-        if t then
-            local hex = {}
-            for i, v in ipairs(t.b) do hex[i] = string.format('%02x', v) end
-            f:write(string.format('%s|%s|%s|%s|%s\n', k, tostring(t.p or ''), tostring(t.r or ''),
-                tostring(t.c or ''), table.concat(hex)))
-        end
-    end
-    f:close()
-end
-
-local function loadPkt()
-    local ok, f = pcall(io.open, PKT_FILE, 'r')
-    if not ok or not f then return end
-    for line in f:lines() do
-        local k, p, r, c, hex = line:match('^(%a+)|([^|]*)|([^|]*)|([^|]*)|(%x+)')
-        if k == 'sel' or k == 'use' or k == 'hdr' then
-            local b = {}
-            for h in hex:gmatch('%x%x') do b[#b + 1] = tonumber(h, 16) end
-            setTpl(k, b, tonumber(p), tonumber(r), tonumber(c))
-        end
-    end
-    f:close()
-    BX.ann = ((tpl.sel and tpl.use) or tpl.hdr) and true or false
-end
-pcall(loadPkt)
-
--- копируем настоящий исходящий пакет 220/63 с JSON {"slot":N,"type":1} (выбор) или
--- {"action":1,"id":0,"slot":N,"type":1} (использование бочки)
-local function captureSend(id, bs, prio, rel, ch)
-    raknetBitStreamResetReadPointer(bs)
-    local n = raknetBitStreamGetNumberOfBytesUsed(bs)
-    if not n or n < 8 or n > 200 then return end
-    local b = {}
-    for i = 1, n do b[i] = raknetBitStreamReadInt8(bs) % 256 end
-    raknetBitStreamResetReadPointer(bs)
-    if b[1] ~= id then table.insert(b, 1, id) end
-    if b[2] ~= 63 then return end
-
-    local json = bytesStr(b):match('%b{}')
-    if not json then
-        if findEmpty(b) then
-            local ok, changed = setTpl('hdr', b, prio, rel, ch)
-            if ok and changed then BX.dirty = true end
-        end
-        return
-    end
-    local slot = tonumber(json:match('"slot"%s*:%s*(%d+)'))
-    if not slot or tonumber(json:match('"type"%s*:%s*(%d+)')) ~= 1 then return end
-
-    local act = tonumber(json:match('"action"%s*:%s*(%d+)'))
-    local k
-    if act == nil then
-        k = 'sel'
-    elseif act == 1 and tonumber(json:match('"id"%s*:%s*(%d+)')) == 0 then
-        k = 'use'
-        local item = inv.items[slot]
-        if item and not BARREL_IDS[item] then return end      -- использовали не бочку - не берём
-    else
-        return
-    end
-    local ok, changed = setTpl(k, b, prio, rel, ch)
-    if ok and changed then BX.dirty = true end
-end
-
-function onSendPacket(id, bs, prio, rel, ch)
-    if id ~= 220 or sendingOwn then return end
-    pcall(captureSend, id, bs, prio, rel, ch)
-end
-
--- собираем пакет из записанного: меняем только номер слота (и длину, если она есть перед строкой)
-function BX.ready() return (tpl.sel and tpl.use) or tpl.hdr end
-
-local FMT = { sel = '{"slot":%d,"type":1}', use = '{"action":1,"id":0,"slot":%d,"type":1}' }
-
-local function buildPkt(t, slot)
-    local b, js, je = t.b, t.js, t.je
-    local json = bytesStr(b):sub(js, je)
-    local nj, cnt
-    if t.fmt then
-        nj, cnt = string.format(t.fmt, slot), 1
-    else
-        nj, cnt = json:gsub('("slot"%s*:%s*)%d+', function(a) return a .. slot end, 1)
-    end
-    if cnt == 0 then return nil, 'в записанном пакете нет slot' end
-    local L0, L1 = #json, #nj
-
-    local out = {}
-    for i = 1, js - 1 do out[i] = b[i] end
-    if L1 ~= L0 then
-        local patched = false
-        for _, w in ipairs({ 4, 2, 1 }) do
-            if not patched and js - w >= 1 then
-                local v = 0
-                for k = w, 1, -1 do v = v * 256 + b[js - w + k - 1] end
-                if v == L0 then
-                    local x = L1
-                    for k = 1, w do
-                        out[js - w + k - 1] = x % 256
-                        x = math.floor(x / 256)
-                    end
-                    patched = true
-                end
-            end
-        end
-        if not patched then
-            if L1 > L0 then return nil, 'длина пакета не совпала - достань бочку вручную ещё раз' end
-            nj = nj:sub(1, -2) .. string.rep(' ', L0 - L1) .. '}'
-        end
-    end
-    for i = 1, #nj do out[#out + 1] = nj:byte(i) end
-    for i = je + 1, #b do out[#out + 1] = b[i] end
-    return out
-end
-
-local function sendTpl(k, slot)
-    local t = tpl[k]
-    if not t and tpl.hdr then
-        local h = tpl.hdr
-        t = { b = h.b, js = h.js, je = h.je, p = h.p, r = h.r, c = h.c, fmt = FMT[k] }
-    end
-    if not t then return false, 'ещё не получен пакет клиента' end
-    local out, err = buildPkt(t, slot)
-    if not out then return false, err end
-    local bs = raknetNewBitStream()
-    for i = 1, #out do raknetBitStreamWriteInt8(bs, out[i]) end
-    sendingOwn = true
-    local ok, e = pcall(raknetSendBitStreamEx, bs, t.p or 1, t.r or 7, t.c or 1)
-    sendingOwn = false
+function Modern.send(kind,slot)
+    local text,reason=Modern.command(kind,slot);if not text then return false,reason end
+    local bs=raknetNewBitStream()
+    local ok,result=pcall(function()
+        raknetBitStreamWriteInt8(bs,220);raknetBitStreamWriteInt8(bs,18)
+        raknetBitStreamWriteInt16(bs,#text);raknetBitStreamWriteString(bs,text)
+        raknetBitStreamWriteInt32(bs,0)
+        return raknetSendBitStream(bs)
+    end)
     raknetDeleteBitStream(bs)
-    if not ok then return false, tostring(e) end
+    if not ok or result==false then return false,'не удалось отправить пакет инвентаря' end
     return true
 end
+return Modern
+
+end)()
+
+function BX.parse(str)
+    if inv.scan.update(str)then
+        inv.items=inv.scan.items;inv.stamp=inv.scan.last;inv.max=inv.scan.max
+    end
+end
+
+local function nextBarrelSlot()return inv.scan.find()end
+function BX.ready()return true end
+function BX.save()BX.dirty=false end
+local function sendTpl(kind,slot)return Modern.send(kind,slot)end
 
 -- одна бочка: 'ok' - продана, 'none' - бочек нет, 'limit' - упёрлись в лимит, 'stop' - остановили, 'fail' + причина
-local function sellOnce(tok)
+local function sellOnceInner(tok)
     local function alive() return BX.tok == tok and M.on end
 
-    local openAt = os.clock()
-    sampSendChat('/invent')
-    local t0 = os.clock()
+    inv.scan=InventoryScanner.new();inv.items=inv.scan.items;inv.stamp=0;inv.max=nil;inv.done=nil
+    BX.silent.issuing=true
+    local opened,openError=pcall(sampSendChat,'/invent')
+    BX.silent.issuing=false
+    if not opened then return 'fail',tostring(openError)end
     while alive() do
         wait(50)
-        local now = os.clock()
-        if inv.stamp > openAt and ((inv.done or 0) > openAt or now - inv.stamp > 0.35) then break end    -- инвентарь пришёл целиком
-        if now - t0 > 4 then break end
+        if inv.scan.ready()then break end
     end
     if not alive() then return 'stop' end
-    if not (inv.stamp > openAt) then return 'fail', 'инвентарь не открылся' end
+    if not inv.scan.last then return 'fail', 'не получены данные личного инвентаря' end
 
     local slot = nextBarrelSlot()
-    if not slot then return 'none' end
+    if not slot then
+        if not inv.scan.complete()then return 'fail','инвентарь получен не полностью; повторите попытку' end
+        return 'none'
+    end
 
     -- как клиент: "выбрать слот" -> "использовать". Бочка берётся в руки и продаётся - ждём уведомление.
     -- Если пришло "бочка уже в руках" - просто ждём, пока предыдущая продастся.
@@ -1035,11 +995,12 @@ local function sellOnce(tok)
     if not alive() then return 'stop' end
     ok, err = sendTpl('use', slot)
     if not ok then return 'fail', err end
+    BX.finishSilent()
 
-    local t = os.clock()
+    local t = InventoryScanner.now()
     while alive() and BX.seq == seq do
         wait(30)
-        if os.clock() - t > 20 then break end
+        if InventoryScanner.now() - t > 20 then break end
         if sold >= LIMIT and windowLeft() > 0 then break end
     end
     if not alive() then return 'stop' end
@@ -1049,6 +1010,15 @@ local function sellOnce(tok)
     end
     if sold >= LIMIT and windowLeft() > 0 then return 'limit' end
     return 'fail', 'нет уведомления о продаже (стоишь не там, где можно сдать?)'
+end
+
+local function sellOnce(tok)
+    BX.silent.begin(tok)
+    local ok,result,reason=pcall(sellOnceInner,tok)
+    BX.silent.issuing=false
+    BX.finishSilent()
+    if not ok then return 'fail',tostring(result)end
+    return result,reason
 end
 
 local function sellRun(tok)
@@ -1083,6 +1053,7 @@ end
 
 function BX.toggle()
     if BX.tok then
+        BX.finishSilent()
         BX.tok = nil
         say('{FFFFFF}Достать бочки: {FF0000}стоп')
         return
@@ -1130,6 +1101,9 @@ function onReceivePacket(id, bs)
     if not ok or type(str) ~= 'string' then return end
 
     if str:find('"items"', 1, true) and str:find('"slot"', 1, true) then pcall(BX.parse, str) end
+    local hide,manualOverride=BX.silent.filter(str,BX.tok,M.on)
+    if manualOverride then BX.tok=nil end
+    if hide then return false end
 
     if str:find('event.inventory.playerInventory', 1, true) then
         pcall(handleInventoryEvent, str)
@@ -1889,6 +1863,7 @@ function M.setEnabled(v)
     M.on = v
     cfg.main.enabled = v and 1 or 0
     if not v then
+        BX.finishSilent()
         M.place, M.drag, M.grab, M.snap = false, nil, nil, nil
         BX.tok = nil
         salePending = {}
@@ -1979,11 +1954,7 @@ end
 function M.pageOverlays()
     M.text(DIM, u8'ПОКАЗ НА ЭКРАНЕ')
     M.drawToggles({ 'hud', 'mbtn', 'sbtn' })
-    if BX.ready() then
-        M.text(GREEN, u8'Бочка: пакеты записаны, кнопка готова')
-    else
-        M.wrap(AMBER, u8'Бочка: пакет запишется сам при первом открытии инвентаря (/invent), можно просто нажать кнопку')
-    end
+    M.text(GREEN, u8'Бочка: кнопка готова')
 
     imgui.Spacing()
     M.text(DIM, u8'ПОЗИЦИЯ')
