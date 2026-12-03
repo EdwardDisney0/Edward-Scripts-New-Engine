@@ -1,1845 +1,2306 @@
-script_name('AutoBuyPawn Mobile')
-script_author('Edward')
-script_version('1.0')
+script_name("Auto Upgrade Cards")
+script_author("By Stalin")
+script_version("1.6")
 
-require 'lib.moonloader'
-local imgui = require 'mimgui'
-local ffi = require 'ffi'
-local encoding = require 'encoding'
-local sampev = require 'lib.samp.events'
-pcall(require, 'RakLua')
+local ffi = require("ffi")
 
-encoding.default = 'CP1251'
-local u8 = encoding.UTF8
-local new, str = imgui.new, ffi.string
-local V2, V4 = imgui.ImVec2, imgui.ImVec4
-local min, max, floor = math.min, math.max, math.floor
-local bit = require 'bit'
 
-local DPI = max(1, min(tonumber(MONET_DPI_SCALE) or 2.5, 4))
-local zoom = 1
-local function d(v) return floor(v * DPI * zoom + 0.5) end
-local LINE = max(1, DPI * 0.5)
-local ROW, GAP, DAYS_ROW, BTN, HEAD
-local applyScale
+local MOBILE = rawget(_G, "MONET_DPI_SCALE") ~= nil or ffi.os ~= "Windows"
 
-local DLG_LIST, DLG_SEARCH, DLG_PRICE, DLG_DAYS = 532, 539, 533, 538
-local CEF_IFACE, CEF_SELECT, MENU_ITEM = 84, 2, 25
-local MENU_TITLE = 'Изменить товары для выкупа'
-local DIR = getWorkingDirectory() .. '/config/'
-local FILE = DIR .. 'AutoBuyPawn_mobile.lua'
-local DAYS_ITEMS = { [5131] = true }
-
-local cfg = { active = 'Default', configs = { Default = {} }, delay = 0, v = 2, skipsame = true, days = {}, scale = 100, pngIcons = false }
-local db = { items = {}, time = 0 }
-local byId = {}
-local dirty, lastSave = false, 0
-local dbVer, selVer = 0, 0
-local priceBuf, daysBuf = {}, {}
-local editing, editFocus
-
-local st = { mode = 'idle', page = 0, found = 0, tmp = {}, seen = {}, queue = {}, total = 0, done = 0, fail = 0, skipped = 0, last = 0, title = '' }
-local shown = new.bool(false)
-local tab = 1
-local ui = { search = new.char[96](), newName = new.char[48](), delay = new.int(0), scale = new.int(100) }
-local fMain, fBig, fSmall
-
-local function msg(s)
-    sampAddChatMessage('{9B5CFF}[AutoBuy] {FFFFFF}' .. u8:decode(s), -1)
+local function tryRequire(name)
+    local ok, module = pcall(require, name)
+    if ok then return module end
 end
 
-local function lower(s)
-    s = s:gsub('\208[\144-\159]', function(c) return '\208' .. string.char(c:byte(2) + 32) end)
-    s = s:gsub('\208[\160-\175]', function(c) return '\209' .. string.char(c:byte(2) - 32) end)
-    s = s:gsub('\208\129', '\209\145')
-    return s:lower()
+local events   = tryRequire("samp.events")
+local imgui    = tryRequire("mimgui")
+local encoding = tryRequire("encoding")
+local fa       = tryRequire("fAwesome5")
+
+do
+    local missing = {}
+    if not events   then missing[#missing + 1] = "SAMP.Lua" end
+    if not imgui    then missing[#missing + 1] = "mimgui" end
+    if not encoding then missing[#missing + 1] = "encoding" end
+
+    if #missing > 0 then
+        local function toCp1251(s)
+            if #"я" ~= 2 then return s end
+            return (s:gsub("[\208\209][\128-\191]", function(c)
+                local first, second = c:byte(1, 2)
+                local code = (first - 208) * 64 + (second - 128) + 0x400
+                if code >= 0x410 and code <= 0x44F then return string.char(code - 0x410 + 0xC0) end
+                if code == 0x401 then return "\168" end
+                if code == 0x451 then return "\184" end
+                return "?"
+            end))
+        end
+
+        function main()
+            while not isSampAvailable() do wait(100) end
+            local text = "{ff5555}[Auto Upgrade Cards] Не найдены библиотеки: {ffffff}" .. table.concat(missing, ", ")
+            sampAddChatMessage(toCp1251(text), -1)
+            thisScript():unload()
+        end
+        return
+    end
 end
 
-local function noColors(s) return (s:gsub('{%x%x%x%x%x%x}', '')) end
+local VERSION  = "1.6"
+local TG_URL   = "https://t.me/edward_scripts"
 
-local function number(n)
-    local s = tostring(floor(tonumber(n) or 0)):reverse():gsub('(%d%d%d)', '%1 '):reverse():gsub('^ ', '')
+encoding.default = "CP1251"
+local utf8c    = encoding.UTF8
+local SRC_UTF8 = (#"я" == 2)
+
+local u8cache, u8count = {}, 0
+local function u8(s)
+    if SRC_UTF8 then return s end
+    local v = u8cache[s]
+    if not v then
+        v = utf8c(s)
+        if u8count > 400 then u8cache, u8count = {}, 0 end
+        u8cache[s] = v
+        u8count = u8count + 1
+    end
+    return v
+end
+
+local function cp(s)
+    if SRC_UTF8 then return utf8c:decode(s) end
     return s
 end
 
-local function price(n)
-    if (tonumber(n) or 0) <= 0 then return 'Не скупается' end
-    return number(n)
+local function srcText(s)
+    if SRC_UTF8 then return s end
+    return utf8c:decode(s)
 end
 
-local function serialize(v)
-    local t = type(v)
-    if t == 'table' then
-        local out = {}
-        for k, x in pairs(v) do
-            local key = type(k) == 'number' and ('[%d]'):format(k) or ('[%q]'):format(k)
-            out[#out + 1] = key .. '=' .. serialize(x)
-        end
-        return '{' .. table.concat(out, ',') .. '}'
-    elseif t == 'string' then
-        return ('%q'):format(v)
-    elseif t == 'number' and v == floor(v) then
-        return ('%d'):format(v)
+local function has(str, phrase)
+    return str:find(phrase, 1, true) ~= nil
+        or str:find(cp(phrase), 1, true) ~= nil
+        or str:find(u8(phrase), 1, true) ~= nil
+end
+
+local function matchAny(str, pattern)
+    return str:match(pattern) or str:match(cp(pattern)) or str:match(u8(pattern))
+end
+
+
+local function unescapeU(str)
+    if not str:find("\\u", 1, true) then return str end
+    return (str:gsub("\\u(%x%x%x%x)", function(h)
+        local c = tonumber(h, 16)
+        if c < 0x80 then return string.char(c) end
+        if c < 0x800 then return string.char(0xC0 + math.floor(c / 64), 0x80 + c % 64) end
+        return string.char(0xE0 + math.floor(c / 4096), 0x80 + math.floor(c / 64) % 64, 0x80 + c % 64)
+    end))
+end
+
+local TABLE_POS = { x = 941.416, y = -850.7972, radius = 1.0 }
+
+local CARD_ITEM        = 3206
+local LUBE_ITEM        = 3204
+local LUBE_PER_TRY     = 2
+local PACKET_CEF       = 220
+local MAX_CEF_LEN      = 30000
+local MAX_RETRIES      = 3
+local MAX_ERRORS       = 8
+local OPEN_TIMEOUT     = 4.0
+local RESULT_TIMEOUT   = 20.0
+local DIALOG_TIMEOUT   = 5.0
+local UPGRADE_DURATION = 11.5
+local CLICK_DELAY      = 400
+
+local settings = { cardsNum = 1, needLVL = 10, scanLevels = true, lowPC = MOBILE }
+
+local state = {
+    running      = false,
+    stopping     = false,
+    done         = 0,
+    sessionStart = 0,
+    sessionTime  = 0,
+}
+
+local stats = { attempts = 0, cards = 0, lube = 0, errors = 0, curAttempts = 0, curStart = 0, history = {} }
+
+local ui = {
+    main     = imgui.new.bool(false),
+    needLVL  = imgui.new.int(10),
+    cardsNum = imgui.new.int(1),
+    tab      = 1,
+    tabT     = 1,
+    navY     = nil,
+    openT    = 0,
+    lastT    = nil,
+    ring     = 0,
+    status   = "",
+    message  = "",
+    dots     = 0,
+    scanning = false,
+}
+
+local cef = { inventory = {}, slots = {}, opened = false, lastData = 0, current = nil, lube = nil,
+              ifaceOpen = false, bitsSlot = nil }
+
+local cardLevels = {}
+local levelSeen  = {}
+local knownCards = {}
+local excluded   = {}
+local signal     = { result = nil }
+local forceSlot  = nil
+local probeDone  = false
+local lastUseAt  = -100
+local pending    = nil
+local dirtyAt    = nil
+local sendFmt    = nil    
+local ownSend    = false  
+local HK = {}
+
+local toasts = {}
+
+local function notify(text, kind, duration)
+    kind = kind or "info"
+    local msg  = u8(text)
+    local last = toasts[#toasts]
+    if last and last.text == msg and os.clock() - last.t0 < 1.5 then
+        last.t0 = os.clock()
+        return
     end
-    return tostring(v)
+    toasts[#toasts + 1] = { text = msg, kind = kind, t0 = os.clock(), dur = duration or (kind == "error" and 6 or 4) }
+    while #toasts > 4 do table.remove(toasts, 1) end
 end
 
-local function reindex()
-    byId = {}
-    dbVer = dbVer + 1
-    for _, it in ipairs(db.items) do
-        it.l = lower(it.name)
-        byId[it.id] = it
-    end
+local CONFIG_DIR  = getWorkingDirectory() .. "/config"
+local CONFIG_PATH = CONFIG_DIR .. "/upg.json"
+
+local function clamp(v, lo, hi)
+    return math.max(lo, math.min(hi, v))
 end
 
-local function save()
-    createDirectory(DIR)
-    local items = {}
-    for i, it in ipairs(db.items) do items[i] = { id = it.id, name = it.name, cur = it.cur } end
-    local f = io.open(FILE, 'wb')
-    if f then
-        f:write('return ' .. serialize({ cfg = cfg, db = { items = items, time = db.time } }))
-        f:close()
-    end
-    dirty, lastSave = false, os.clock()
+local function hexOf(t)
+    local out = {}
+    for i = 1, #t do out[i] = string.format("%02X", t[i]) end
+    return table.concat(out, " ")
 end
 
-local function load()
-    local chunk = loadfile(FILE)
-    local ok, data = false, nil
-    if chunk then ok, data = pcall(chunk) end
-    if ok and type(data) == 'table' then
-        if type(data.cfg) == 'table' then
-            for k, v in pairs(data.cfg) do cfg[k] = v end
-        end
-        if type(data.db) == 'table' then db = data.db end
-    end
-    if type(cfg.configs) ~= 'table' or not next(cfg.configs) then cfg.configs = { Default = {} } end
-    if not cfg.configs[cfg.active] then cfg.active = next(cfg.configs) end
-    if type(cfg.days) ~= 'table' then cfg.days = {} end
-    db.items = db.items or {}
-    ui.delay[0] = cfg.delay or 0
-    cfg.scale = tonumber(cfg.scale) or 100
-    ui.scale[0] = cfg.scale
-    applyScale(cfg.scale)
-    reindex()
-end
-
-local function configNames()
+local function fromHex(str)
     local t = {}
-    for k in pairs(cfg.configs) do t[#t + 1] = k end
-    table.sort(t)
+    for h in tostring(str or ""):gmatch("%x%x") do t[#t + 1] = tonumber(h, 16) end
     return t
 end
 
-local function resetEdit()
-    priceBuf, daysBuf, editing = {}, {}, nil
+local function saveConfig()
+    if not doesDirectoryExist(CONFIG_DIR) then createDirectory(CONFIG_DIR) end
+    local f = io.open(CONFIG_PATH, "w")
+    if not f then return end
+    f:write(string.format('{\n    "cardsNum": %d,\n    "needLVL": %d,\n    "scanLevels": %s,\n    "lowPC": %s,\n'
+        .. '    "fmtHead": "%s",\n    "fmtCmd": %d,\n    "fmtLenW": %d,\n    "fmtTail": "%s"\n}\n',
+        settings.cardsNum, settings.needLVL, tostring(settings.scanLevels), tostring(settings.lowPC),
+        sendFmt and hexOf(sendFmt.head) or "", sendFmt and sendFmt.cmdPos or 0,
+        sendFmt and sendFmt.lenW or 2, sendFmt and hexOf(sendFmt.tail) or ""))
+    f:close()
 end
 
-local picked = { list = {}, ver = -1, dbv = -1, name = nil }
-local function pickedItems()
-    if picked.ver ~= selVer or picked.dbv ~= dbVer or picked.name ~= cfg.active then
-        local sel, list = cfg.configs[cfg.active], {}
-        for _, it in ipairs(db.items) do
-            if sel[it.id] ~= nil then list[#list + 1] = it end
-        end
-        picked = { list = list, ver = selVer, dbv = dbVer, name = cfg.active }
-    end
-    return picked.list
-end
-
-local function selectionChanged()
-    selVer = selVer + 1
-    dirty = true
-end
-
-local function sendClick(a, b)
-    local bs = raknetNewBitStream()
-    raknetBitStreamWriteInt8(bs, 220)
-    raknetBitStreamWriteInt8(bs, 63)
-    raknetBitStreamWriteInt8(bs, CEF_IFACE)
-    raknetBitStreamWriteInt32(bs, a)
-    raknetBitStreamWriteInt32(bs, b)
-    raknetBitStreamWriteInt16(bs, 0)
-    if raknetSendBitStreamEx then
-        raknetSendBitStreamEx(bs, 1, 7, 0)
-    else
-        raknetSendBitStream(bs)
-    end
-    raknetDeleteBitStream(bs)
-end
-
-local function respond(id, button, item, input)
-    local delay = cfg.delay or 0
-    if delay <= 0 then
-        sampSendDialogResponse(id, button, item, input or '')
-        return
-    end
-    lua_thread.create(function()
-        wait(delay)
-        sampSendDialogResponse(id, button, item, input or '')
-    end)
-end
-
-local function parseList(text)
-    local lines = {}
-    for line in (text .. '\n'):gmatch('([^\n]*)\n') do lines[#lines + 1] = line:gsub('\r', '') end
-    local items, nextIdx = {}, nil
-    for i = 2, #lines do
-        local line = noColors(lines[i])
-        if line:find('Следующая страница', 1, true) then
-            nextIdx = i - 2
-        elseif line ~= '' and not line:find('Предыдущая страница', 1, true) then
-            local first, _, last = line:match('^(.-)\t(.-)\t(.*)$')
-            local name, id = (first or line):match('^(.-)%s*%[(%d+)%]%s*$')
-            if name then
-                items[#items + 1] = { id = tonumber(id), name = name, cur = tonumber(((last or ''):gsub('%D', ''))) or 0 }
-            end
-        end
-    end
-    return items, nextIdx
-end
-
-local function stop(reason)
-    st.mode, st.cur, st.queue = 'idle', nil, {}
-    msg(reason)
-end
-
-local function openBusinessMenu(nextMode, title)
-    st.mode, st.next, st.title = 'await', nextMode, title
-    st.ready, st.menuId = nil, nil
-    st.waitFrom, st.last = os.clock(), os.clock()
-    shown[0] = false
-    sampProcessChatInput('/bmenu')
-    msg('Выберите ломбард в меню бизнеса - дальше скрипт всё сделает сам')
-end
-
-local function startWork()
-    st.mode, st.ready = st.next, nil
-    st.last = os.clock()
-    if not pcall(sendClick, st.menuId or MENU_ITEM, CEF_SELECT) then
-        stop('Не удалось отправить пакет, операция отменена')
-    end
-end
-
-local function startScan()
-    if st.mode ~= 'idle' then return end
-    st.page, st.found, st.tmp, st.seen = 0, 0, {}, {}
-    openBusinessMenu('scan', 'Загрузка списка товаров...')
-end
-
-local function finishScan()
-    db.items = st.tmp
-    db.time = os.time()
-    reindex()
-    st.mode = 'idle'
-    dirty = true
-    shown[0] = true
-    msg('Список обновлён. Товаров: ' .. #db.items)
-end
-
-local function startPlace(remove)
-    if st.mode ~= 'idle' then return end
-    if #db.items == 0 then
-        msg('Сначала обновите список товаров')
-        return
-    end
-    local sel = cfg.configs[cfg.active]
-    local queue, skipped = {}, 0
-    for _, it in ipairs(db.items) do
-        local days = DAYS_ITEMS[it.id] and (cfg.days[it.id] or -1) or nil
-        if remove then
-            if (it.cur or 0) > 0 then queue[#queue + 1] = { id = it.id, name = it.name, price = 0, days = days } end
-        elseif sel[it.id] then
-            if sel[it.id] <= 0 or (cfg.skipsame and it.cur == sel[it.id]) then
-                skipped = skipped + 1
-            else
-                queue[#queue + 1] = { id = it.id, name = it.name, price = sel[it.id], days = days }
-            end
-        end
-    end
-    if #queue == 0 then
-        msg(remove and 'Нечего снимать' or ('Нечего выставлять (пропущено: ' .. skipped .. ')'))
-        return
-    end
-    st.queue, st.cur = queue, nil
-    st.total, st.done, st.fail, st.skipped = #queue, 0, 0, skipped
-    openBusinessMenu('place', remove and 'Снятие товаров со скупки...' or 'Выставление товаров на скупку...')
-end
-
-local function finishPlace()
-    st.mode = 'idle'
-    shown[0] = true
-    dirty = true
-    msg(('Готово. Успешно: %d, ошибок: %d, пропущено: %d'):format(st.done, st.fail, st.skipped))
-end
-
-function sampev.onShowDialog(id, style, title, button1, button2, text)
-    if st.mode == 'idle' then
-        if st.closeUntil and id == DLG_LIST and os.clock() < st.closeUntil then
-            st.closeUntil = nil
-            respond(DLG_LIST, 0, -1)
-            return false
-        end
-        return
-    end
-
-    local cur = st.cur
-    if id == DLG_LIST then
-        if not noColors(u8(title)):find('Скупка ломбарда', 1, true) then return end
-        st.last = os.clock()
-        if st.mode == 'scan' then
-            local items, nextIdx = parseList(u8(text))
-            local added = 0
-            st.page = st.page + 1
-            for _, it in ipairs(items) do
-                if not st.seen[it.id] then
-                    st.seen[it.id] = true
-                    st.tmp[#st.tmp + 1] = it
-                    added = added + 1
-                end
-            end
-            st.found = #st.tmp
-            if nextIdx and added > 0 and st.page < 300 then
-                respond(DLG_LIST, 1, nextIdx)
-            else
-                finishScan()
-                respond(DLG_LIST, 0, -1)
-            end
-            return false
-        elseif st.mode == 'place' then
-            if cur then
-                if cur.ok then st.done = st.done + 1 else st.fail = st.fail + 1 end
-            end
-            st.cur = table.remove(st.queue, 1)
-            if st.cur then
-                st.cur.tries = 0
-                respond(DLG_LIST, 1, 0)
-            else
-                finishPlace()
-                respond(DLG_LIST, 0, -1)
-            end
-            return false
-        end
-    end
-
-    if st.mode ~= 'place' or not cur then return end
-
-    if id == DLG_SEARCH then
-        st.last = os.clock()
-        cur.tries = (cur.tries or 0) + 1
-        if cur.tries > 1 then
-            respond(DLG_SEARCH, 0, -1)
-        else
-            cur.sent = true
-            respond(DLG_SEARCH, 1, -1, tostring(cur.id))
-        end
-        return false
-    elseif id == DLG_DAYS then
-        st.last = os.clock()
-        if noColors(text):find('[' .. cur.id .. ']', 1, true) then
-            respond(DLG_DAYS, 1, -1, tostring(cur.days or -1))
-        else
-            respond(DLG_DAYS, 0, -1)
-        end
-        return false
-    elseif id == DLG_PRICE then
-        st.last = os.clock()
-        if cur.ok then
-            cur.ok = false
-            respond(DLG_PRICE, 0, -1)
-        elseif cur.sent or noColors(text):find('[' .. cur.id .. ']', 1, true) then
-            cur.ok = true
-            if byId[cur.id] then byId[cur.id].cur = cur.price end
-            respond(DLG_PRICE, 1, -1, tostring(cur.price))
-        else
-            respond(DLG_PRICE, 0, -1)
-        end
-        return false
-    end
-end
-
-local function readCef(bs)
-    local ok, text, kind = pcall(function()
-        raknetBitStreamResetReadPointer(bs)
-        raknetBitStreamIgnoreBits(bs, 8)
-        local kind = raknetBitStreamReadInt8(bs)
-        if kind == 17 then
-            raknetBitStreamIgnoreBits(bs, 32)
-        elseif kind == 84 then
-            raknetBitStreamIgnoreBits(bs, 16)
-        else
-            return
-        end
-        local len = raknetBitStreamReadInt16(bs)
-        local enc = raknetBitStreamReadInt8(bs)
-        if enc ~= 0 then return raknetBitStreamDecodeString(bs, len + enc), kind end
-        return raknetBitStreamReadString(bs, len), kind
-    end)
-    pcall(raknetBitStreamResetReadPointer, bs)
-    if ok then return text, kind end
-end
-
-local function onPacket(id, bs)
-    if id ~= 220 or (st.mode ~= 'await' and st.mode ~= 'place') then return end
-    local text, kind = readCef(bs)
-    if not text then return end
-
-    if st.mode == 'await' then
-        if kind == 84 and text:find('"items"', 1, true) then
-            local utf = u8(text)
-            if utf:find(MENU_TITLE, 1, true) then
-                st.menuId = tonumber(utf:match('"id"%s*:%s*(%d+)%s*,%s*"title"%s*:%s*"' .. MENU_TITLE .. '"'))
-                st.ready = st.ready or os.clock()
-            end
-        end
-        return
-    end
-
-    if kind ~= 17 or not text:find('cef.addNotification', 1, true) then return end
-    if not text:find('"type"%s*:%s*"error"') then return end
-    local desc = text:match('"description"%s*:%s*"(.-)"')
-    st.err = ('Остановлено: %s (выставлено %d из %d)'):format(desc and u8(desc) or 'неизвестная ошибка', st.done, st.total)
-    st.mode, st.cur, st.queue = 'idle', nil, {}
-    st.closeUntil = os.clock() + 3
-end
-
-if not pcall(addEventHandler, 'onReceivePacket', onPacket) then
-    onReceivePacket = onPacket
-end
-
-local bg = V4(0.043, 0.039, 0.082, 0.985)
-local card = V4(0.082, 0.073, 0.148, 1)
-local rowBg = V4(0.108, 0.095, 0.190, 1)
-local accent = V4(0.60, 0.38, 1.00, 1)
-local accentDark = V4(0.44, 0.24, 0.92, 1)
-local blue = V4(0.25, 0.55, 1.00, 1)
-local textCol = V4(0.95, 0.94, 1.00, 1)
-local dim = V4(0.62, 0.58, 0.78, 1)
-local green = V4(0.20, 0.85, 0.45, 1)
-local white = V4(1, 1, 1, 1)
-local clear = V4(0, 0, 0, 0)
-local blueA, blueB = V4(0.52, 0.30, 1.0, 1), V4(0.22, 0.50, 1.0, 1)
-local redA, redB = V4(0.62, 0.14, 0.26, 1), V4(0.42, 0.08, 0.18, 1)
-
-local fade, fadeTo, frameDt, lastFrame = 0, 0, 0.016, os.clock()
-
-local function rgba(c)
-    return imgui.ColorConvertFloat4ToU32(V4(c.x, c.y, c.z, c.w * fade))
-end
-
-local function shade(c, k)
-    return V4(min(c.x * k, 1), min(c.y * k, 1), min(c.z * k, 1), c.w)
-end
-
-local function fill(dl, x, y, w, h, c, r)
-    dl:AddRectFilled(V2(x, y), V2(x + w, y + h), rgba(c), r or 0)
-end
-
-local function outline(dl, x, y, w, h, c, r)
-    dl:AddRect(V2(x, y), V2(x + w, y + h), rgba(c), r or 0, 0, LINE)
-end
-
-local function gradient(dl, x, y, w, h, r, c1, c2)
-    r = min(r, w / 2, h / 2)
-    local a, b = rgba(c1), rgba(c2)
-    dl:AddRectFilled(V2(x, y), V2(x + w, y + h), b, r)
-    dl:AddRectFilled(V2(x, y), V2(x + r * 2, y + h), a, r)
-    dl:AddRectFilledMultiColor(V2(x + r, y), V2(x + w - r, y + h), a, b, b, a)
-end
-
-local function points(x, y, s, ...)
-    local a, out = { ... }, {}
-    for i = 1, #a, 2 do out[#out + 1] = V2(x + a[i] * s, y + a[i + 1] * s) end
-    return out
-end
-
-local function polygon(dl, p, col)
-    local n, area = #p, 0
-    for i = 1, n do
-        local a, b = p[i], p[i % n + 1]
-        area = area + a.x * b.y - b.x * a.y
-    end
-    if area < 0 then
-        local rev = {}
-        for i = n, 1, -1 do rev[#rev + 1] = p[i] end
-        p = rev
-    end
-    for i = 2, n - 1 do dl:AddTriangleFilled(p[1], p[i], p[i + 1], col) end
-end
-
-local function polyline(dl, p, col, th, closed)
-    for i = 1, closed and #p or #p - 1 do
-        dl:AddLine(p[i], p[i % #p + 1], col, th)
-    end
-    for i = 1, #p do dl:AddCircleFilled(p[i], th / 2, col) end
-end
-
-local function icon(dl, kind, x, y, s, c, hole)
-    local col = rgba(c)
-    local cut = rgba(hole or card)
-    local function P(fx, fy) return V2(x + fx * s, y + fy * s) end
-    local function pts(...) return points(x, y, s, ...) end
-    if kind == 'cart' then
-        polyline(dl, pts(0.02, 0.14, 0.20, 0.14, 0.34, 0.66, 0.90, 0.66), col, s * 0.10)
-        polygon(dl, pts(0.25, 0.28, 0.98, 0.28, 0.87, 0.55, 0.33, 0.55), col)
-        dl:AddCircleFilled(P(0.45, 0.86), s * 0.09, col)
-        dl:AddCircleFilled(P(0.80, 0.86), s * 0.09, col)
-    elseif kind == 'info' then
-        dl:AddCircleFilled(P(0.5, 0.5), s * 0.5, col)
-        dl:AddCircleFilled(P(0.5, 0.29), s * 0.075, cut)
-        polyline(dl, pts(0.5, 0.46, 0.5, 0.73), cut, s * 0.13)
-    elseif kind == 'gear' then
-        for i = 0, 7 do
-            local a = i * math.pi / 4
-            local dx, dy = math.cos(a), math.sin(a)
-            local function G(r, w) return P(0.5 + dx * r - dy * w, 0.5 + dy * r + dx * w) end
-            polygon(dl, { G(0.30, -0.095), G(0.30, 0.095), G(0.49, 0.072), G(0.49, -0.072) }, col)
-        end
-        dl:AddCircleFilled(P(0.5, 0.5), s * 0.37, col)
-        dl:AddCircleFilled(P(0.5, 0.5), s * 0.15, cut)
-    elseif kind == 'crown' then
-        polygon(dl, pts(0.06, 0.08, 0.01, 0.76, 0.44, 0.76), col)
-        polygon(dl, pts(0.94, 0.08, 0.56, 0.76, 0.99, 0.76), col)
-        polygon(dl, pts(0.50, 0.00, 0.17, 0.76, 0.83, 0.76), col)
-        dl:AddRectFilled(P(0, 0.80), P(1, 0.98), col, s * 0.07)
-    elseif kind == 'plane' then
-        polygon(dl, pts(0.02, 0.47, 0.98, 0.04, 0.40, 0.66), col)
-        polygon(dl, pts(0.98, 0.04, 0.40, 0.66, 0.62, 0.98), rgba(shade(c, 0.8)))
-        polygon(dl, pts(0.40, 0.66, 0.62, 0.98, 0.40, 0.92), rgba(shade(c, 0.58)))
-    elseif kind == 'trash' then
-        local th = max(1.6, s * 0.09)
-        polyline(dl, pts(0.10, 0.25, 0.90, 0.25), col, th)
-        polyline(dl, pts(0.36, 0.25, 0.36, 0.10, 0.64, 0.10, 0.64, 0.25), col, th)
-        polyline(dl, pts(0.20, 0.35, 0.26, 0.92, 0.74, 0.92, 0.80, 0.35), col, th)
-        polyline(dl, pts(0.42, 0.47, 0.42, 0.78), col, th)
-        polyline(dl, pts(0.58, 0.47, 0.58, 0.78), col, th)
-    elseif kind == 'bolt' then
-        local p = pts(0.66, 0.00, 0.14, 0.58, 0.47, 0.58, 0.36, 1.00, 0.90, 0.38, 0.56, 0.38)
-        polygon(dl, { p[1], p[2], p[3], p[6] }, col)
-        polygon(dl, { p[6], p[3], p[4], p[5] }, col)
-    elseif kind == 'refresh' then
-        local a0, a1 = math.rad(-30), math.rad(262)
-        local arc = {}
-        for i = 0, 20 do
-            local a = a0 + (a1 - a0) * i / 20
-            arc[#arc + 1] = P(0.5 + math.cos(a) * 0.33, 0.54 + math.sin(a) * 0.33)
-        end
-        polyline(dl, arc, col, max(1.8, s * 0.11))
-        local ex, ey = 0.5 + math.cos(a1) * 0.33, 0.54 + math.sin(a1) * 0.33
-        local tx, ty, nx, ny = -math.sin(a1), math.cos(a1), math.cos(a1), math.sin(a1)
-        polygon(dl, { P(ex + tx * 0.20, ey + ty * 0.20), P(ex + nx * 0.15, ey + ny * 0.15), P(ex - nx * 0.15, ey - ny * 0.15) }, col)
-    end
-end
-
-local PALETTE = {
-    V4(0.95, 0.75, 0.20, 1), V4(0.35, 0.70, 1.00, 1), V4(0.65, 0.45, 1.00, 1), V4(0.25, 0.85, 0.60, 1),
-    V4(1.00, 0.50, 0.35, 1), V4(0.90, 0.45, 0.80, 1), V4(0.55, 0.80, 0.35, 1), V4(0.86, 0.88, 0.97, 1),
-}
-local GOLD, CYAN, GRAY = V4(0.98, 0.78, 0.20, 1), V4(0.30, 0.80, 1.00, 1), V4(0.62, 0.66, 0.78, 1)
-local KEYWORDS = {
-    { 'слит', 5, GOLD }, { 'алмаз', 0, CYAN }, { 'бриллиант', 0, CYAN }, { 'монет', 2, GOLD },
-    { 'ящик', 1, GRAY }, { 'кирпич', 5, V4(0.85, 0.40, 0.25, 1) }, { 'железо', 5, GRAY }, { 'сталь', 5, GRAY },
-    { 'пластик', 4, V4(0.30, 0.60, 1.00, 1) }, { 'зелье', 4, V4(0.65, 0.45, 1.00, 1) },
-    { 'компонент', 3, V4(0.35, 0.60, 1.00, 1) }, { 'видеокарт', 3, V4(0.25, 0.85, 0.60, 1) },
-    { 'усы', 1, V4(0.86, 0.88, 0.97, 1) },
-}
-
-local function itemLook(it)
-    if not it.shape then
-        for _, k in ipairs(KEYWORDS) do
-            if it.l and it.l:find(k[1], 1, true) then
-                it.shape, it.color = k[2], k[3]
-                break
-            end
-        end
-        if not it.shape then
-            it.shape = (it.id * 13 + 3) % 7
-            it.color = PALETTE[(it.id * 5 + 1) % #PALETTE + 1]
-        end
-    end
-    return it.shape, it.color
-end
-
-local function itemShape(dl, x, y, s, it)
-    local shape, c = itemLook(it)
-    local base, light, dark = rgba(c), rgba(shade(c, 1.3)), rgba(shade(c, 0.55))
-    local function P(fx, fy) return V2(x + fx * s, y + fy * s) end
-    local function pts(...) return points(x, y, s, ...) end
-    if shape == 0 then
-        polygon(dl, pts(0.20, 0.12, 0.80, 0.12, 1.00, 0.38, 0.00, 0.38), light)
-        polygon(dl, pts(0.00, 0.38, 0.50, 0.38, 0.50, 0.96), dark)
-        polygon(dl, pts(0.50, 0.38, 1.00, 0.38, 0.50, 0.96), base)
-    elseif shape == 1 then
-        polygon(dl, pts(0.05, 0.27, 0.50, 0.51, 0.50, 0.97, 0.05, 0.73), base)
-        polygon(dl, pts(0.50, 0.51, 0.95, 0.27, 0.95, 0.73, 0.50, 0.97), dark)
-        polygon(dl, pts(0.50, 0.03, 0.95, 0.27, 0.50, 0.51, 0.05, 0.27), light)
-    elseif shape == 2 then
-        dl:AddCircleFilled(P(0.5, 0.5), s * 0.48, dark, 24)
-        dl:AddCircleFilled(P(0.5, 0.5), s * 0.42, base, 24)
-        dl:AddCircleFilled(P(0.5, 0.5), s * 0.18, light, 16)
-    elseif shape == 3 then
-        dl:AddRectFilled(P(0.12, 0.12), P(0.88, 0.88), base, s * 0.18)
-        dl:AddRectFilled(P(0.27, 0.27), P(0.73, 0.73), dark, s * 0.09)
-        dl:AddRectFilled(P(0.38, 0.38), P(0.62, 0.62), light, s * 0.06)
-    elseif shape == 4 then
-        dl:AddRectFilled(P(0.35, 0.02), P(0.65, 0.16), dark, s * 0.05)
-        dl:AddRectFilled(P(0.40, 0.12), P(0.60, 0.42), light, s * 0.04)
-        dl:AddRectFilled(P(0.19, 0.34), P(0.81, 0.97), base, s * 0.18)
-        dl:AddRectFilled(P(0.28, 0.50), P(0.38, 0.86), light, s * 0.05)
-    elseif shape == 5 then
-        polygon(dl, pts(0.25, 0.22, 0.96, 0.22, 0.80, 0.46, 0.04, 0.46), light)
-        polygon(dl, pts(0.04, 0.46, 0.80, 0.46, 0.80, 0.80, 0.04, 0.80), base)
-        polygon(dl, pts(0.80, 0.46, 0.96, 0.22, 0.96, 0.56, 0.80, 0.80), dark)
-    else
-        dl:AddCircleFilled(P(0.5, 0.5), s * 0.48, base, 24)
-        dl:AddCircleFilled(P(0.5, 0.5), s * 0.34, dark, 20)
-        dl:AddCircleFilled(P(0.5, 0.5), s * 0.27, base, 20)
-        dl:AddCircleFilled(P(0.5, 0.5), s * 0.13, light, 12)
-    end
-end
-
-local function u16(s, i)
-    local a, b = s:byte(i, i + 1)
-    return a + b * 256
-end
-
-local function u32(s, i)
-    local a, b, c, e = s:byte(i, i + 3)
-    return a + b * 256 + c * 65536 + e * 16777216
-end
-
-local LEN_BASE = { 3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258 }
-local LEN_EXTRA = { 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0 }
-local DIST_BASE = { 1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577 }
-local DIST_EXTRA = { 0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13 }
-local CODE_ORDER = { 16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15 }
-
-local function huffman(lengths, n)
-    local count, symbol, offs = {}, {}, { [1] = 0 }
-    for i = 0, 15 do count[i] = 0 end
-    for i = 0, n - 1 do count[lengths[i]] = count[lengths[i]] + 1 end
-    for i = 1, 14 do offs[i + 1] = offs[i] + count[i] end
-    for i = 0, n - 1 do
-        local len = lengths[i]
-        if len ~= 0 then
-            symbol[offs[len]] = i
-            offs[len] = offs[len] + 1
-        end
-    end
-    return { count = count, symbol = symbol }
-end
-
-local fixedLit, fixedDist
-local function fixedTables()
-    if fixedLit then return fixedLit, fixedDist end
-    local l = {}
-    for i = 0, 143 do l[i] = 8 end
-    for i = 144, 255 do l[i] = 9 end
-    for i = 256, 279 do l[i] = 7 end
-    for i = 280, 287 do l[i] = 8 end
-    local dd = {}
-    for i = 0, 29 do dd[i] = 5 end
-    fixedLit, fixedDist = huffman(l, 288), huffman(dd, 30)
-    return fixedLit, fixedDist
-end
-
-local function inflate(src)
-    local pos, buf, cnt = 1, 0, 0
-    local out, n = {}, 0
-
-    local function bits(need)
-        local v = buf
-        while cnt < need do
-            v = bit.bor(v, bit.lshift(src:byte(pos), cnt))
-            pos = pos + 1
-            cnt = cnt + 8
-        end
-        buf = bit.rshift(v, need)
-        cnt = cnt - need
-        return bit.band(v, bit.lshift(1, need) - 1)
-    end
-
-    local function decode(h)
-        local code, first, index = 0, 0, 0
-        for len = 1, 15 do
-            code = bit.bor(code, bits(1))
-            local c = h.count[len]
-            if code - c < first then return h.symbol[index + (code - first)] end
-            index = index + c
-            first = (first + c) * 2
-            code = code * 2
-        end
-        error('bad code')
-    end
-
-    local function codes(lit, dist)
-        while true do
-            local sym = decode(lit)
-            if sym < 256 then
-                n = n + 1
-                out[n] = sym
-            elseif sym == 256 then
-                return
-            else
-                sym = sym - 257
-                local len = LEN_BASE[sym + 1] + bits(LEN_EXTRA[sym + 1])
-                local ds = decode(dist)
-                local back = DIST_BASE[ds + 1] + bits(DIST_EXTRA[ds + 1])
-                for _ = 1, len do
-                    n = n + 1
-                    out[n] = out[n - back]
+local function loadConfig()
+    if doesFileExist(CONFIG_PATH) then
+        local f = io.open(CONFIG_PATH, "r")
+        if f then
+            local text = f:read("*a") or ""
+            f:close()
+            local ok, data = pcall(decodeJson, text)
+            if ok and type(data) == "table" then
+                local src = type(data.settings) == "table" and data.settings or data
+                settings.cardsNum   = clamp(math.floor(tonumber(src.cardsNum) or 1), 1, 100)
+                settings.needLVL    = clamp(math.floor(tonumber(src.needLVL) or 10), 2, 10)
+                settings.scanLevels = src.scanLevels ~= false
+                if src.lowPC == nil then settings.lowPC = MOBILE else settings.lowPC = src.lowPC == true end
+                if type(src.fmtHead) == "string" and src.fmtHead ~= "" then
+                    local head = fromHex(src.fmtHead)
+                    local pos  = math.floor(tonumber(src.fmtCmd) or 0)
+                    if #head >= 2 and pos >= 2 and pos <= #head then
+                        sendFmt = { head = head, cmdPos = pos, lenW = (tonumber(src.fmtLenW) == 4) and 4 or 2,
+                                    tail = fromHex(src.fmtTail) }
+                    end
                 end
             end
         end
     end
+    ui.cardsNum[0] = settings.cardsNum
+    ui.needLVL[0]  = settings.needLVL
+    saveConfig()
+end
 
-    repeat
-        local last, kind = bits(1), bits(2)
-        if kind == 0 then
-            buf, cnt = 0, 0
-            local len = u16(src, pos)
-            pos = pos + 4
-            for i = 0, len - 1 do out[n + i + 1] = src:byte(pos + i) end
-            n, pos = n + len, pos + len
-        elseif kind == 1 then
-            codes(fixedTables())
-        elseif kind == 2 then
-            local nlen, ndist, ncode = bits(5) + 257, bits(5) + 1, bits(4) + 4
-            local lengths = {}
-            for i = 0, 18 do lengths[i] = 0 end
-            for i = 1, ncode do lengths[CODE_ORDER[i]] = bits(3) end
-            local lencode = huffman(lengths, 19)
-            local all, i = {}, 0
-            while i < nlen + ndist do
-                local sym = decode(lencode)
-                if sym < 16 then
-                    all[i] = sym
-                    i = i + 1
-                else
-                    local prev, rep = 0, 0
-                    if sym == 16 then
-                        prev, rep = all[i - 1], 3 + bits(2)
-                    elseif sym == 17 then
-                        rep = 3 + bits(3)
+local function markDirty()
+    dirtyAt = os.clock()
+end
+
+
+
+
+local cefSkip     = nil   
+local IFACE_INV   = 52
+local SEND_TYPE   = 63
+local GET_TYPE    = 84
+local EV_MOVE, EV_SELECT, EV_USE = 1, 2, 3
+
+
+
+
+
+
+local DEFAULT_FMT = { head = { 52, 255, 255, 255, 255, 0, 0, 0, 0 }, cmdPos = 6, lenW = 2, tail = {} }
+
+local function buildRaw(fmt, cmd, payload)
+    local raw = { PACKET_CEF, SEND_TYPE }
+    for i, v in ipairs(fmt.head) do raw[#raw + 1] = (i == fmt.cmdPos) and cmd or v end
+    local n = #payload
+    raw[#raw + 1] = n % 256
+    raw[#raw + 1] = math.floor(n / 256) % 256
+    if fmt.lenW == 4 then
+        raw[#raw + 1] = math.floor(n / 65536) % 256
+        raw[#raw + 1] = math.floor(n / 16777216) % 256
+    end
+    for k = 1, n do raw[#raw + 1] = payload:byte(k) end
+    for _, v in ipairs(fmt.tail) do raw[#raw + 1] = v end
+    return raw
+end
+
+local function fmtKey(fmt)
+    local head = {}
+    for i, v in ipairs(fmt.head) do head[i] = (i == fmt.cmdPos) and 0 or v end
+    return hexOf(head) .. "|" .. fmt.cmdPos .. "|" .. fmt.lenW .. "|" .. hexOf(fmt.tail)
+end
+
+
+local function learnFormat(raw)
+    local n = #raw
+    if n < 9 or raw[1] ~= PACKET_CEF or raw[2] ~= SEND_TYPE then return false end
+    for _, lenW in ipairs({ 2, 4 }) do
+        for i = lenW + 4, n do
+            if raw[i] == 0x7B then
+                local L = raw[i - lenW] + raw[i - lenW + 1] * 256
+                if lenW == 4 then L = L + raw[i - 2] * 65536 + raw[i - 1] * 16777216 end
+                if L >= 2 and i + L - 1 <= n and raw[i + L - 1] == 0x7D then
+                    local head, tail = {}, {}
+                    for k = 3, i - lenW - 1 do head[#head + 1] = raw[k] end
+                    for k = i + L, n do tail[#tail + 1] = raw[k] end
+                    if head[1] ~= IFACE_INV then return false end
+                    local cmdPos
+                    if #head == 9 and head[2] == 255 and head[3] == 255 and head[4] == 255 and head[5] == 255 then
+                        cmdPos = 6   
                     else
-                        rep = 11 + bits(7)
+                        for k = #head, 2, -1 do
+                            if head[k] ~= 0 then cmdPos = k break end
+                        end
                     end
-                    for _ = 1, rep do
-                        all[i] = prev
-                        i = i + 1
-                    end
+                    if not cmdPos then return false end
+                    return true, { head = head, cmdPos = cmdPos, lenW = lenW, tail = tail }
                 end
             end
-            local lit, dist = {}, {}
-            for k = 0, nlen - 1 do lit[k] = all[k] end
-            for k = 0, ndist - 1 do dist[k] = all[nlen + k] end
-            codes(huffman(lit, nlen), huffman(dist, ndist))
-        else
-            error('bad block')
         end
-    until last == 1
-
-    local parts = {}
-    for i = 1, n, 4096 do
-        parts[#parts + 1] = string.char(unpack(out, i, min(i + 4095, n)))
     end
-    return table.concat(parts)
+    return false
 end
 
-local ICON_DIR = getWorkingDirectory() .. '/resource/autobuy_icons/'
-local zip = {}
-local icons = { tex = {}, ready = {}, want = {}, order = {}, budget = 2 }
+local function sendCEF(cmd, payload)
+    local fmt = sendFmt or DEFAULT_FMT
+    local ok, err = pcall(function()
+        local raw = buildRaw(fmt, cmd, payload)
+        local bs = raknetNewBitStream()
+        for _, v in ipairs(raw) do
+            v = v % 256
+            if v > 127 then v = v - 256 end
+            raknetBitStreamWriteInt8(bs, v)
+        end
+        local send = raknetSendBitStreamEx or raknetSendBitStream
+        ownSend = true
+        local sent, e = pcall(send, bs, 1, 7, 0)
+        ownSend = false
+        raknetDeleteBitStream(bs)
+        if not sent then error(e) end
+    end)
+    ownSend = false
+end
 
-local function zipPaths()
-    local list = {
-        '/storage/emulated/0/Android/data/com.rodina21.game.web/files/models.zip',
-        '/sdcard/Android/data/com.rodina21.game.web/files/models.zip',
-        getWorkingDirectory() .. '/../models.zip',
-    }
-    local ok, game = pcall(getGameDirectory)
-    if ok and game then list[#list + 1] = game .. '/models.zip' end
+local function sendInventoryCommand(command)
+    local bs = raknetNewBitStream()
+    raknetBitStreamWriteInt8(bs, PACKET_CEF)
+    raknetBitStreamWriteInt8(bs, 18)
+    raknetBitStreamWriteInt16(bs, #command)
+    raknetBitStreamWriteString(bs, command)
+    raknetBitStreamWriteInt32(bs, 0)
+    ownSend = true
+    local ok, err = pcall(function()
+        if raknetSendBitStream then raknetSendBitStream(bs)
+        else raknetSendBitStreamEx(bs, 1, 7, 0) end
+    end)
+    ownSend = false
+    raknetDeleteBitStream(bs)
+    if not ok then error(err) end
+end
+
+local function cefSelect(slot)
+    sendInventoryCommand(string.format('rightClickOnBlock|{"slot": %d, "type": 1}', slot))
+end
+
+local function cefUse(slot)
+    sendInventoryCommand(string.format('inventory.moveItemForce|{"slot": %d, "type": 1, "amount": 1}', slot))
+end
+
+local function cefMove(from, to)
+    sendInventoryCommand(string.format('inventory.moveItem|{"from":{"slot":%d,"type":1},"to":{"slot":%d,"type":1}}', from, to))
+end
+
+local function chat(cmd)
+    pcall(sampSendChat, cmd)
+end
+
+local function dialogActive()
+    local ok, active = pcall(sampIsDialogActive)
+    return ok and active
+end
+
+local function waitDialogClosed()
+    local t = os.clock()
+    while dialogActive() do
+        if os.clock() - t > DIALOG_TIMEOUT then return end
+        wait(10)
+    end
+end
+
+local function waitFor(check, timeout, ignoreStop)
+    local t = os.clock()
+    while os.clock() - t < timeout do
+        if check() then return true end
+        if not ignoreStop and state.stopping then return false end
+        wait(10)
+    end
+    return false
+end
+
+local function isExcluded(slot)
+    for _, v in ipairs(excluded) do
+        if v == slot then return true end
+    end
+    return false
+end
+
+local function exclude(slot)
+    if slot and not isExcluded(slot) then excluded[#excluded + 1] = slot end
+end
+
+local function nearTable(extra)
+    if not doesCharExist(PLAYER_PED) then return false end
+    local x, y = getCharCoordinates(PLAYER_PED)
+    return getDistanceBetweenCoords2d(x, y, TABLE_POS.x, TABLE_POS.y) < TABLE_POS.radius + (extra or 0)
+end
+
+local function cardLevel(slot)
+    return cardLevels[slot] or 1
+end
+
+local function formatTime(sec)
+    return string.format("%02d:%02d:%02d", math.floor(sec / 3600), math.floor(sec % 3600 / 60), math.floor(sec % 60))
+end
+
+local function resetStats()
+    stats.attempts, stats.cards, stats.lube, stats.errors = 0, 0, 0, 0
+    stats.curAttempts, stats.curStart, stats.history = 0, 0, {}
+    state.sessionTime = 0
+end
+
+local function clearInventoryCache()
+    cardLevels, levelSeen, knownCards, excluded = {}, {}, {}, {}
+    cef.inventory, cef.slots, cef.lastData, cef.current = {}, {}, 0, nil
+    probeDone = false
+end
+
+local function setMessage(text, status)
+    ui.message = u8(text)
+    ui.status  = status or ""
+end
+
+local function closeInventory()
+    if not cef.ifaceOpen then return true end
+    sendInventoryCommand('inventoryClose')
+    if not waitFor(function() return not cef.ifaceOpen end, 3.0, true) then
+        notify("Сервер не подтвердил закрытие инвентаря", "warn")
+        return false
+    end
+    cef.opened, cef.lastData = false, 0
+    return true
+end
+
+local function finish(reason, status)
+    closeInventory()
+    state.running, state.stopping = false, false
+    signal.result, forceSlot, cef.current = nil, nil, nil
+    excluded = {}
+    setMessage(reason, status or "error")
+    if reason == "Остановлен вручную" then
+        notify(reason, "info")
+    else
+        notify(reason, status == "success" and "success" or "error")
+    end
+    saveConfig()
+end
+
+local function findNextCard()
+    local list = {}
+    for slot, item in pairs(cef.inventory) do
+        if item == CARD_ITEM and not isExcluded(slot) then
+            if cardLevel(slot) >= settings.needLVL then
+                exclude(slot)
+            else
+                list[#list + 1] = slot
+            end
+        end
+    end
+    table.sort(list)
+    return list[1]
+end
+
+local function openInventory()
+    waitDialogClosed()
+    if cef.ifaceOpen and cef.opened and cef.lastData > 0 then return true end
+
+    for _ = 1, 3 do
+        cef.inventory, cef.lastData = {}, 0
+        
+        if cef.ifaceOpen then
+            if not closeInventory() then return false end
+            wait(400)
+        end
+        chat("/invent")
+        if waitFor(function() return cef.lastData > 0 end, OPEN_TIMEOUT) then
+            wait(200)
+            return true
+        end
+        if state.stopping then return false end
+    end
+    return false
+end
+
+local function unknownCards()
+    local list = {}
+    for slot, item in pairs(cef.inventory) do
+        if item == CARD_ITEM and not levelSeen[slot] then list[#list + 1] = slot end
+    end
+    table.sort(list)
     return list
 end
 
-local function openZip()
-    for _, path in ipairs(zipPaths()) do
-        local f = io.open(path, 'rb')
-        if f then
-            local size = f:seek('end')
-            local tailLen = min(size, 65557)
-            f:seek('set', size - tailLen)
-            local tail = f:read(tailLen)
-            local at
-            for i = #tail - 21, 1, -1 do
-                if tail:sub(i, i + 3) == 'PK\5\6' then
-                    at = i
-                    break
-                end
+local function emptySlots()
+    local list = {}
+    for slot in pairs(cef.slots) do
+        if not cef.inventory[slot] then list[#list + 1] = slot end
+    end
+    table.sort(list)
+    return list
+end
+
+local function readLevels(shouldContinue)
+    local cards = unknownCards()
+    if #cards == 0 then return true end
+    if #emptySlots() == 0 then
+        notify("Нет свободного слота в инвентаре для чтения уровней", "warn")
+        return false
+    end
+
+    local fails = 0
+    for i, slot in ipairs(cards) do
+        if not shouldContinue() then return false end
+        ui.message = u8(string.format("Читаю уровни карт: %d / %d", i, #cards))
+
+        local done = false
+        for attempt = 1, 3 do
+            local empty = emptySlots()[1]
+            if levelSeen[slot] then done = true break end
+            if not empty or cef.inventory[slot] ~= CARD_ITEM then break end
+
+            levelSeen[empty] = nil
+            cefMove(slot, empty)
+            if waitFor(function() return levelSeen[empty] end, 3.0, true) then
+                local level = cardLevels[empty] or 1
+                levelSeen[slot] = nil
+                cefMove(empty, slot)
+                waitFor(function() return levelSeen[slot] end, 3.0, true)
+                cardLevels[slot], levelSeen[slot] = level, true
+                cardLevels[empty], levelSeen[empty] = nil, nil
+                done = true
+                break
             end
-            if at then
-                local count, dirSize, dirOff = u16(tail, at + 10), u32(tail, at + 12), u32(tail, at + 16)
-                f:seek('set', dirOff)
-                local dir = f:read(dirSize)
-                local entries, p = {}, 1
-                for _ = 1, count do
-                    if dir:sub(p, p + 3) ~= 'PK\1\2' then break end
-                    local nameLen, extraLen, noteLen = u16(dir, p + 28), u16(dir, p + 30), u16(dir, p + 32)
-                    local id = dir:sub(p + 46, p + 45 + nameLen):match('^items/(%d+)%.webp$')
-                    if id then
-                        entries[tonumber(id)] = { off = u32(dir, p + 42), method = u16(dir, p + 10), size = u32(dir, p + 20) }
-                    end
-                    p = p + 46 + nameLen + extraLen + noteLen
-                end
-                zip.file, zip.entries = f, entries
-                return true
-            end
-            f:close()
+            cefMove(empty, slot)
+            wait(900 * attempt)
         end
-    end
-    return false
-end
 
-local function readIcon(id)
-    local e = zip.entries[id]
-    if not e then return end
-    zip.file:seek('set', e.off)
-    local head = zip.file:read(30)
-    zip.file:seek('set', e.off + 30 + u16(head, 27) + u16(head, 29))
-    local data = zip.file:read(e.size)
-    if e.method == 0 then return data end
-    if e.method == 8 then return inflate(data) end
-end
-
-local function convertToPng(id, data)
-    local png = ICON_DIR .. id .. '.png'
-    if doesFileExist(png) then return png end
-    local webp = ICON_DIR .. id .. '.webp'
-    local f = io.open(webp, 'wb')
-    if not f then return end
-    f:write(data)
-    f:close()
-    local ok = pcall(function()
-        local env = require('android.jnienv')
-        local util = require('android.jnienv-util')
-        local jin, jout = env.NewStringUTF(webp), env.NewStringUTF(png)
-        local bitmap = util.CallStaticObjectMethod('android/graphics/BitmapFactory', 'decodeFile', '(Ljava/lang/String;)Landroid/graphics/Bitmap;', jin)
-        assert(bitmap ~= nil, 'decode failed')
-        local format = util.GetStaticObjectField('android/graphics/Bitmap$CompressFormat', 'PNG', 'Landroid/graphics/Bitmap$CompressFormat;')
-        local stream = util.CallConstructor('java/io/FileOutputStream', '(Ljava/lang/String;)V', jout)
-        util.CallBooleanMethod(bitmap, 'compress', '(Landroid/graphics/Bitmap$CompressFormat;ILjava/io/OutputStream;)Z', format, ffi.cast('jint', 100), stream)
-        util.CallVoidMethod(stream, 'close', '()V')
-        util.CallVoidMethod(bitmap, 'recycle', '()V')
-        for _, ref in ipairs({ jin, jout, format, stream, bitmap }) do env.DeleteLocalRef(ref) end
-    end)
-    os.remove(webp)
-    if ok and doesFileExist(png) then return png end
-end
-
-local function prepareIcon(id)
-    local cached = ICON_DIR .. id .. '.png'
-    if cfg.pngIcons and doesFileExist(cached) then
-        icons.ready[id] = { path = cached }
-        return
-    end
-    local ok, data = pcall(readIcon, id)
-    if not ok or not data then
-        icons.tex[id] = false
-    elseif cfg.pngIcons then
-        local png = convertToPng(id, data)
-        if png then
-            icons.ready[id] = { path = png }
+        if done then
+            fails = 0
+            wait(120)
         else
-            icons.tex[id] = false
+            fails = fails + 1
+            if fails >= 3 then return false end
         end
-    else
-        icons.ready[id] = { data = data }
     end
+    return true
 end
 
-local function iconWorker()
-    if not openZip() then
-        icons.off = true
+local function scanInventory()
+    if state.running or ui.scanning then return end
+
+    local total, unknown = 0, 0
+    for slot in pairs(knownCards) do
+        total = total + 1
+        if not levelSeen[slot] then unknown = unknown + 1 end
+    end
+    if total > 0 and unknown == 0 then
+        notify("Уровни уже известны. Нажмите «Очистить», чтобы прочитать заново", "info", 5)
         return
     end
-    createDirectory(getWorkingDirectory() .. '/resource')
-    createDirectory(ICON_DIR)
+
+    ui.scanning = true
+    lua_thread.create(function()
+        local good = false
+        local ok = pcall(function()
+            local openedHere = false
+            if not (cef.opened and cef.lastData > 0) then
+                if not openInventory() then
+                    notify("Не удалось открыть инвентарь", "error")
+                    return
+                end
+                openedHere = true
+            end
+
+            if next(cef.inventory) == nil or not next(knownCards) then
+                notify("Видеокарт в инвентаре не найдено", "warn")
+            else
+                good = readLevels(function() return ui.scanning end)
+            end
+
+            wait(250)
+        end)
+        closeInventory()
+        ui.scanning = false
+        if ok and good then
+            notify("Уровни видеокарт обновлены", "success", 5)
+        elseif ok then
+            notify("Не все уровни удалось определить", "warn")
+        end
+    end)
+end
+
+local function worker()
+    local retries, errorsInRow = 0, 0
+
+    local remain = UPGRADE_DURATION - (os.clock() - lastUseAt)
+    if remain > 0 then
+        setMessage("Жду окончания прошлого улучшения...")
+        notify(string.format("Жду окончания прошлого улучшения (%d с)", math.ceil(remain)), "info")
+        waitFor(function() return os.clock() - lastUseAt >= UPGRADE_DURATION end, remain + 1)
+        signal.result = nil
+    end
+
     while true do
-        wait(30)
-        local handled = 0
-        for id in pairs(icons.want) do
-            icons.want[id] = nil
-            prepareIcon(id)
-            handled = handled + 1
-            if handled >= 3 then break end
-        end
+        repeat
+            if state.stopping then return finish("Остановлен вручную", "info") end
+            if not nearTable(1.5) then return finish("Вы отошли от стола") end
+            if state.done >= settings.cardsNum then
+                return finish(string.format("Все %d карт улучшены!", settings.cardsNum), "success")
+            end
+
+            if not openInventory() then
+                if state.stopping then return finish("Остановлен вручную", "info") end
+                return finish("Не удалось открыть инвентарь")
+            end
+
+            if settings.scanLevels and not probeDone then
+                probeDone = true
+                readLevels(function() return not state.stopping end)
+                if state.stopping then return finish("Остановлен вручную", "info") end
+            end
+
+            local slot = forceSlot
+            forceSlot = nil
+            if slot == nil or isExcluded(slot) then slot = findNextCard() end
+
+            if not slot then
+                local total, ready = 0, 0
+                for s, item in pairs(cef.inventory) do
+                    if item == CARD_ITEM then
+                        total = total + 1
+                        if cardLevel(s) >= settings.needLVL then ready = ready + 1 end
+                    end
+                end
+                if total == 0 then return finish("Видеокарт в инвентаре не найдено") end
+                if ready >= total then
+                    return finish(string.format("Все видеокарты (%d шт.) уже имеют %d уровень или выше", total, settings.needLVL), "success")
+                end
+                return finish("Подходящих видеокарт больше нет")
+            end
+
+            cef.current   = slot
+            signal.result = nil
+            setMessage(string.format("Слот %d: улучшаю...", slot))
+            if stats.curStart == 0 then stats.curStart = cardLevel(slot) end
+
+            cefSelect(slot)   
+            wait(450)
+            cefUse(slot)      
+            lastUseAt = os.clock()
+            wait(300)
+            waitDialogClosed()
+
+            if not waitFor(function() return signal.result ~= nil end, RESULT_TIMEOUT, true) then
+                retries = retries + 1
+                if not closeInventory() then return finish("Не удалось закрыть инвентарь") end
+                cef.opened, cef.lastData, cef.inventory = false, 0, {}
+                if retries >= MAX_RETRIES then return finish("Сервер не ответил на улучшение") end
+                forceSlot = slot
+                wait(1200)
+                break
+            end
+
+            local res = signal.result
+            signal.result = nil
+            if not closeInventory() then return finish("Не удалось закрыть инвентарь") end
+            cef.opened, cef.lastData, cef.inventory = false, 0, {}
+            if res.kind ~= "error" then errorsInRow = 0 end
+
+            if res.kind == "success" then
+                retries = 0
+                stats.curAttempts = stats.curAttempts + 1
+                stats.attempts    = stats.attempts + 1
+                stats.lube        = stats.lube + LUBE_PER_TRY
+                if res.level <= 0 then res.level = cardLevel(slot) + 1 end
+                cardLevels[slot], levelSeen[slot] = res.level, true
+
+                if res.level >= settings.needLVL then
+                    state.done = state.done + 1
+                    stats.cards = stats.cards + 1
+                    table.insert(stats.history, { from = stats.curStart, to = res.level, tries = stats.curAttempts })
+                    stats.curAttempts, stats.curStart = 0, 0
+                    exclude(slot)
+                    cef.current = nil
+                    local text = string.format("Карта #%d улучшена до %d уровня", state.done, res.level)
+                    setMessage(text, "success")
+                    notify(text, "success")
+                else
+                    setMessage(string.format("Уровень %d, продолжаю", res.level))
+                    forceSlot = slot
+                end
+                wait(900)
+
+            elseif res.kind == "error" then
+                stats.curAttempts = stats.curAttempts + 1
+                stats.attempts    = stats.attempts + 1
+                stats.lube        = stats.lube + LUBE_PER_TRY
+                stats.errors      = stats.errors + 1
+                errorsInRow       = errorsInRow + 1
+                setMessage(string.format("Техническая ошибка (всего %d), пробую снова", stats.errors))
+                notify(string.format("Техническая ошибка, пробую снова (всего: %d)", stats.errors), "warn", 3)
+                if errorsInRow >= MAX_ERRORS then return finish("Слишком много технических ошибок подряд") end
+                forceSlot = slot
+                wait(1500)
+
+            elseif res.kind == "max" then
+                retries = 0
+                notify("Карта на максимуме, ищу следующую", "info", 3)
+                exclude(slot)
+                stats.curStart, cef.current = 0, nil
+                wait(900)
+
+            elseif res.kind == "nolube" then
+                return finish("Закончились смазки!")
+
+            elseif res.kind == "nothouse" then
+                return finish("Вы не в доме! Зайдите в дом и встаньте у стола в подвале")
+
+            elseif res.kind == "othererr" then
+                retries = retries + 1
+                local text = res.text or "Ошибка сервера"
+                setMessage(text)
+                notify(text, "warn", 4)
+                if retries >= MAX_RETRIES then return finish("Ошибка сервера: " .. text) end
+                forceSlot = slot
+                wait(1500)
+            end
+        until true
     end
 end
 
-local function iconTexture(id)
-    local tex = icons.tex[id]
-    if tex ~= nil then return tex end
-    if icons.off then return false end
-    local src = icons.ready[id]
-    if not src then
-        icons.want[id] = true
+local function startScript()
+    if state.running then return end
+    if ui.scanning then
+        notify("Подождите, идёт чтение уровней", "warn")
         return
     end
-    if icons.budget <= 0 then return end
-    icons.budget = icons.budget - 1
-    icons.ready[id] = nil
-    local ok, handle = pcall(function()
-        if src.data then return imgui.CreateTextureFromMemory(src.data) end
-        return imgui.CreateTextureFromFile(src.path)
-    end)
-    if ok and handle and handle ~= 0 then
-        icons.tex[id] = handle
-        icons.order[#icons.order + 1] = id
-        if #icons.order > 400 then
-            for _ = 1, 100 do
-                local old = table.remove(icons.order, 1)
-                pcall(imgui.ReleaseTexture, icons.tex[old])
-                icons.tex[old] = nil
-            end
+    if not isSampAvailable() or not doesCharExist(PLAYER_PED) then return end
+    if not nearTable() then
+        setMessage("Для запуска встаньте возле стола в подвале", "error")
+        notify("Для запуска встаньте возле стола в подвале", "warn")
+        return
+    end
+
+    local total, ready, unknown = 0, 0, 0
+    for slot in pairs(knownCards) do
+        total = total + 1
+        if levelSeen[slot] then
+            if cardLevel(slot) >= settings.needLVL then ready = ready + 1 end
+        else
+            unknown = unknown + 1
         end
-        return handle
     end
-    if src.data then
-        cfg.pngIcons = true
-        dirty = true
-        icons.want[id] = true
+    if total > 0 and unknown == 0 and ready >= total then
+        local text = string.format("Все видеокарты (%d шт.) уже имеют %d уровень или выше", total, settings.needLVL)
+        setMessage(text, "success")
+        notify(text, "success")
         return
     end
-    icons.tex[id] = false
+
+    setMessage("")
+    if not (cef.opened and cef.lastData > 0) then
+        cef.inventory, cef.lastData = {}, 0
+    end
+    cef.current, signal.result, forceSlot = nil, nil, nil
+    probeDone = false
+    excluded = {}
+    stats.curAttempts, stats.curStart, stats.history = 0, 0, {}
+    state.done, state.stopping = 0, false
+    state.sessionStart, state.sessionTime = os.clock(), 0
+    state.running = true
+
+    sampAddChatMessage(cp("{3685f5}| {ffffff}Запуск улучшения видеокарт..."), -1)
+
+    lua_thread.create(function()
+        local ok = pcall(worker)
+        if not ok and state.running then finish("Внутренняя ошибка, запустите заново") end
+    end)
+end
+
+local function requestStop()
+    if not state.running or state.stopping then return end
+    state.stopping = true
+    setMessage("Останавливаю после текущей попытки...", "info")
+    notify("Остановка после текущей попытки", "info")
+end
+
+local function openLink()
+    if not MOBILE then
+        pcall(function()
+            ffi.cdef("void* ShellExecuteA(void*, const char*, const char*, const char*, const char*, int);")
+        end)
+        local ok = pcall(function()
+            ffi.load("shell32").ShellExecuteA(nil, "open", TG_URL, nil, nil, 1)
+        end)
+        notify(ok and "Открываю Telegram-канал" or "Не удалось открыть ссылку", ok and "info" or "error", 3)
+        return
+    end
+
+    
+    pcall(os.execute, 'am start -a android.intent.action.VIEW -d "' .. TG_URL .. '" >/dev/null 2>&1')
+    local copied = pcall(imgui.SetClipboardText, TG_URL)
+    notify(copied and "Ссылка на канал скопирована в буфер" or ("Канал: " .. TG_URL), "info", 4)
+end
+
+function events.onShowDialog(id, style, title, btn1, btn2, text)
+    if not state.running then return end
+    local isUpgrade = id == 274 or (type(title) == "string" and title:find(cp("Улучшение видеокарты"), 1, true))
+    if not isUpgrade and os.clock() - lastUseAt < 8 then
+        local vc = cp("видеокарт")
+        isUpgrade = (type(title) == "string" and title:find(vc, 1, true))
+            or (type(text) == "string" and text:find(vc, 1, true))
+    end
+    if not isUpgrade then return end
+    local button = 1
+    if type(btn2) == "string" and btn2:find(cp("Улучшить"), 1, true) then button = 0 end
+    pcall(sampSendDialogResponse, id, button, -1, "")
     return false
 end
 
-local function itemIcon(dl, x, y, s, it)
-    local tex = iconTexture(it.id)
-    if tex then
-        dl:AddImage(tex, V2(x, y), V2(x + s, y + s), V2(0, 0), V2(1, 1), rgba(white))
-    else
-        itemShape(dl, x, y, s, it)
+function events.onCreate3DText(creator, color, position, distance, testLOS, attached, id, text)
+    if type(text) == "string" and text:find(cp("Чтобы улучшить видеокарту"), 1, true) then
+        local newText = cp("Чтобы улучшить видеокарту,\nиспользуйте у стола\nчерез инвентарь\n\n"
+            .. "{FFFFFF}Меню скрипта: введите: {FF0000}/upg\n"
+            .. "{FFFFFF}By {FF0000}Stalin")
+        return { creator, color, position, distance, testLOS, attached, id, newText }
     end
 end
 
-local WF = imgui.WindowFlags
-local NO_SCROLL = WF.NoScrollbar + WF.NoScrollWithMouse
 
-local scrolls = {}
-local dragged = 0
-local function isDragging() return dragged > d(8) end
 
-local function touchScroll(key, skipWhenActive)
-    local s = scrolls[key]
-    if not s then
-        s = { down = false, y = 0, speed = 0 }
-        scrolls[key] = s
+
+local SKIP_TRY    = { 2, 4, 3, 1, 5, 6 }
+
+local function readAt(bs, skip, needJson)
+    raknetBitStreamResetReadPointer(bs)
+    raknetBitStreamIgnoreBits(bs, 16 + skip * 8)
+    local length  = raknetBitStreamReadInt16(bs)
+    local encoded = raknetBitStreamReadInt8(bs)
+
+    if not length or not encoded then return nil end
+    if length <= 0 or length > MAX_CEF_LEN then return nil end
+    if encoded ~= 0 and encoded ~= 1 then return nil end
+
+    local unreadBytes = math.floor(raknetBitStreamGetNumberOfUnreadBits(bs) / 8)
+    if unreadBytes <= 0 then return nil end
+
+    local str
+    if encoded ~= 0 then
+        if unreadBytes < 2 then return nil end
+        str = raknetBitStreamDecodeString(bs, length + 1)
+    else
+        if unreadBytes < length then return nil end
+        str = raknetBitStreamReadString(bs, length)
     end
-    local down = imgui.IsMouseDown(0)
-    if down and skipWhenActive and imgui.IsAnyItemActive() then
-        s.down, s.speed = false, 0
-        return
+    if type(str) ~= "string" or #str == 0 then return nil end
+    if needJson then
+        local first = str:match("^%s*(.)")
+        if first ~= "{" and first ~= "[" then return nil end
     end
-    if down and (s.down or imgui.IsWindowHovered(imgui.HoveredFlags.ChildWindows)) then
-        local y = imgui.GetIO().MousePos.y
-        if s.down then
-            local dy = y - s.y
-            dragged = dragged + math.abs(dy)
-            imgui.SetScrollY(imgui.GetScrollY() - dy)
-            s.speed = s.speed * 0.6 - dy / frameDt * 0.4
-        else
-            s.speed = 0
+    return str
+end
+
+local function readCefString(bs)
+    raknetBitStreamResetReadPointer(bs)
+    if raknetBitStreamGetNumberOfBitsUsed(bs) < 80 then return nil end
+
+    raknetBitStreamIgnoreBits(bs, 8)
+    local ptype = raknetBitStreamReadInt8(bs)
+
+    if ptype == 17 then
+        return readAt(bs, 4, false)   
+    end
+    if ptype ~= GET_TYPE then return nil end
+
+    if cefSkip then
+        local str = readAt(bs, cefSkip, true)
+        if str then return str end
+    end
+    for _, skip in ipairs(SKIP_TRY) do
+        local ok, str = pcall(readAt, bs, skip, true)
+        if ok and str then
+            cefSkip = skip
+            return str
         end
-        s.down, s.y = true, y
-        return
     end
-    s.down = false
-    if math.abs(s.speed) > d(30) then
-        local top = imgui.GetScrollMaxY()
-        local y = imgui.GetScrollY() + s.speed * frameDt
-        if y < 0 or y > top then s.speed = 0 end
-        imgui.SetScrollY(max(0, min(y, top)))
-        s.speed = s.speed * max(0, 1 - frameDt * 4.5)
-    else
-        s.speed = 0
-    end
+    return nil
 end
 
-local function beginCard(id, w, h, pad)
-    imgui.PushStyleColor(imgui.Col.ChildBg, card)
-    imgui.PushStyleVarFloat(imgui.StyleVar.ChildRounding, d(10))
-    imgui.PushStyleVarVec2(imgui.StyleVar.WindowPadding, V2(pad, pad))
-    imgui.BeginChild(id, V2(w, h), 1, NO_SCROLL)
-    imgui.PopStyleVar(2)
-    imgui.PopStyleColor()
-end
-
-local function beginScroll(id)
-    imgui.PushStyleColor(imgui.Col.ChildBg, clear)
-    imgui.BeginChild(id, V2(0, 0), false, 0)
-    imgui.PopStyleColor()
-end
-
-local function centered(s, col)
-    imgui.SetCursorPosX(max(0, (imgui.GetWindowWidth() - imgui.CalcTextSize(s).x) / 2))
-    imgui.TextColored(col or textCol, s)
-end
-
-local function button(id, w, h, label, c1, c2, ic)
-    local p = imgui.GetCursorScreenPos()
-    local clicked = imgui.InvisibleButton(id, V2(w, h))
-    local down = imgui.IsItemActive()
-    local k = down and 0.8 or 1
-    local y = p.y + (down and d(1) or 0)
-    local dl = imgui.GetWindowDrawList()
-    gradient(dl, p.x, y, w, h, d(10), shade(c1, k), shade(c2, k))
-    outline(dl, p.x, y, w, h, V4(1, 1, 1, 0.2), d(10))
-    local size = imgui.CalcTextSize(label)
-    local iw = ic and d(22) or 0
-    local x = p.x + (w - iw - size.x) / 2
-    if ic then icon(dl, ic, x, y + (h - d(16)) / 2, d(16), white, c2) end
-    dl:AddText(V2(x + iw, y + (h - size.y) / 2), rgba(white), label)
-    return clicked
-end
-
-local function buttonWidth(label, ic)
-    return imgui.CalcTextSize(label).x + (ic and d(22) or 0) + d(28)
-end
-
-local function iconButton(id, kind, size, col)
-    local p = imgui.GetCursorScreenPos()
-    local clicked = imgui.InvisibleButton(id, V2(size, size))
-    local down = imgui.IsItemActive()
-    local dl = imgui.GetWindowDrawList()
-    fill(dl, p.x, p.y, size, size, down and V4(0.30, 0.20, 0.60, 1) or V4(0.14, 0.12, 0.26, 1), d(8))
-    outline(dl, p.x, p.y, size, size, V4(0.55, 0.38, 1.0, 0.55), d(8))
-    local pad = size * 0.24
-    icon(dl, kind, p.x + pad, p.y + pad, size - pad * 2, down and shade(col, 1.3) or col)
-    return clicked
-end
-
-local function toggle(id, key)
-    local w, h = d(46), d(26)
-    local p = imgui.GetCursorScreenPos()
-    if imgui.InvisibleButton(id, V2(w, h)) then
-        cfg[key] = not cfg[key]
-        dirty = true
-    end
-    local on = cfg[key]
-    local dl = imgui.GetWindowDrawList()
-    fill(dl, p.x, p.y, w, h, on and accentDark or V4(0.20, 0.18, 0.32, 1), h / 2)
-    dl:AddCircleFilled(V2(p.x + (on and w - h / 2 or h / 2), p.y + h / 2), h / 2 - d(3), rgba(white), 20)
-end
-
-local function pill(id, w, h, label, active)
-    local p = imgui.GetCursorScreenPos()
-    local clicked = imgui.InvisibleButton(id, V2(w, h))
-    local dl = imgui.GetWindowDrawList()
-    fill(dl, p.x, p.y, w, h, active and accentDark or V4(0.16, 0.14, 0.28, 1), h / 2)
-    local size = imgui.CalcTextSize(label)
-    dl:AddText(V2(p.x + (w - size.x) / 2, p.y + (h - size.y) / 2), rgba(active and white or dim), label)
-    return clicked
-end
-
-local function progress(w, h, frac)
-    local p = imgui.GetCursorScreenPos()
-    local dl = imgui.GetWindowDrawList()
-    fill(dl, p.x, p.y, w, h, V4(0.035, 0.03, 0.08, 1), h / 2)
-    if frac then
-        gradient(dl, p.x, p.y, max(h, w * frac), h, h / 2, V4(0.55, 0.32, 1, 1), V4(0.25, 0.55, 1, 1))
-    else
-        local len = w * 0.3
-        local from = ((os.clock() * 0.9) % 1) * (w + len) - len
-        local x0, x1 = max(0, from), min(w, from + len)
-        if x1 > x0 then gradient(dl, p.x + x0, p.y, x1 - x0, h, h / 2, V4(0.55, 0.32, 1, 0.5), V4(0.25, 0.55, 1, 1)) end
-    end
-    imgui.Dummy(V2(w, h))
-end
-
-local function cardTitle(kind, title, col)
-    local dl = imgui.GetWindowDrawList()
-    local p = imgui.GetCursorScreenPos()
-    local s = d(30)
-    fill(dl, p.x, p.y, s, s, V4(col.x, col.y, col.z, 0.16), d(9))
-    outline(dl, p.x, p.y, s, s, V4(col.x, col.y, col.z, 0.45), d(9))
-    icon(dl, kind, p.x + d(6), p.y + d(6), s - d(12), col)
-    imgui.SetCursorScreenPos(V2(p.x + s + d(10), p.y + (s - imgui.GetTextLineHeight()) / 2))
-    imgui.Text(title)
-    imgui.SetCursorScreenPos(V2(p.x, p.y + s + d(8)))
-end
-
-local filtered, lastQuery, lastVer = {}, nil, -1
-local scrollTop = false
-local function filteredItems()
-    local q = lower(str(ui.search))
-    if q ~= lastQuery or lastVer ~= dbVer then
-        filtered = {}
-        local num = tonumber(q)
-        for _, it in ipairs(db.items) do
-            if q == '' or it.l:find(q, 1, true) or (num and tostring(it.id):find(q, 1, true)) then
-                filtered[#filtered + 1] = it
+local function parseInventory(str)
+    for body in str:gmatch("{([^{}]-)}") do
+        if body:find('"available"', 1, true) then
+            local slot = tonumber(body:match('"slot"%s*:%s*(%d+)'))
+            if slot then
+                if body:match('"available"%s*:%s*(%d+)') == "1" then cef.slots[slot] = true end
+                local item = tonumber(body:match('"item"%s*:%s*(%d+)'))
+                if item then
+                    cef.inventory[slot] = item
+                    if item == CARD_ITEM then
+                        knownCards[slot] = true
+                        local level = tonumber(body:match('"text"%s*:%s*"(%d+)%s*[lL][vV][lL]"'))
+                        if level then
+                            cardLevels[slot], levelSeen[slot] = level, true
+                        else
+                            cardLevels[slot] = cardLevels[slot] or 1
+                        end
+                    else
+                        knownCards[slot] = nil
+                    end
+                    if item == LUBE_ITEM then
+                        cef.lube = tonumber(body:match('"amount"%s*:%s*(%d+)')) or cef.lube
+                    end
+                else
+                    cef.inventory[slot] = nil
+                    cardLevels[slot], levelSeen[slot], knownCards[slot] = nil, nil, nil
+                end
             end
         end
-        lastQuery, lastVer = q, dbVer
-        scrollTop = true
     end
-    return filtered
 end
 
-local function drawVisible(list, heightOf, drawRow, sel)
-    local top, view = imgui.GetScrollY(), imgui.GetWindowHeight()
-    local y, skipped = 0, 0
-    for _, it in ipairs(list) do
-        local h = heightOf(it)
-        if y + h < top - h or y > top + view + h then
-            skipped = skipped + h + GAP
-        else
-            if skipped > 0 then
-                imgui.Dummy(V2(1, skipped - GAP))
-                skipped = 0
-            end
-            drawRow(it, h, sel)
-        end
-        y = y + h + GAP
+local function parseLevels(str)
+    for slot, level in str:gmatch('"slot"%s*:%s*(%d+)[^}]-"text"%s*:%s*"(%d+)%s*[lL][vV][lL]"') do
+        cardLevels[tonumber(slot)], levelSeen[tonumber(slot)] = tonumber(level), true
     end
-    if skipped > 0 then imgui.Dummy(V2(1, skipped - GAP)) end
+    for level, slot in str:gmatch('"text"%s*:%s*"(%d+)%s*[lL][vV][lL]"[^}]-"slot"%s*:%s*(%d+)') do
+        cardLevels[tonumber(slot)], levelSeen[tonumber(slot)] = tonumber(level), true
+    end
 end
 
-local function toggleItem(it, sel)
-    if sel[it.id] ~= nil then
-        sel[it.id] = nil
-    else
-        sel[it.id] = (it.cur or 0) > 0 and it.cur or 0
-    end
-    priceBuf[it.id] = nil
-    selectionChanged()
-end
+function HK.hookReceivePacket(id, bs)
+    if id ~= PACKET_CEF then return end
 
-local function itemRowLeft(it, h, sel)
-    imgui.PushIDInt(it.id)
-    local dl = imgui.GetWindowDrawList()
-    local p = imgui.GetCursorScreenPos()
-    local w = imgui.GetContentRegionAvail().x
-    local clicked = imgui.InvisibleButton('##row', V2(w, h))
-    local on = sel[it.id] ~= nil
-    local bgCol = on and V4(0.09, 0.20, 0.18, 1) or rowBg
-    if imgui.IsItemActive() then bgCol = V4(0.20, 0.16, 0.36, 1) end
-    fill(dl, p.x, p.y, w, h, bgCol, d(9))
-    outline(dl, p.x, p.y, w, h, on and V4(0.2, 0.85, 0.45, 0.55) or V4(0.6, 0.4, 1, 0.14), d(9))
-    if on then fill(dl, p.x, p.y + d(10), d(3), h - d(20), green, 2) end
-    if clicked and not isDragging() then toggleItem(it, sel) end
+    local ok, str = pcall(readCefString, bs)
+    pcall(raknetBitStreamResetReadPointer, bs)
+    if not ok or type(str) ~= "string" then return end
+    str = unescapeU(str)
 
-    itemIcon(dl, p.x + d(9), p.y + (h - d(30)) / 2, d(30), it)
-
-    local cx, cy, r = p.x + w - d(24), p.y + h / 2, d(12)
-    if on then
-        dl:AddCircleFilled(V2(cx, cy), r, rgba(green), 24)
-        polyline(dl, { V2(cx - r * 0.45, cy), V2(cx - r * 0.1, cy + r * 0.4), V2(cx + r * 0.5, cy - r * 0.35) }, rgba(V4(0.02, 0.10, 0.05, 1)), d(2.2))
-    else
-        local line = rgba(V4(0.62, 0.58, 0.78, 0.9))
-        dl:AddCircle(V2(cx, cy), r, line, 24, LINE * 1.5)
-        dl:AddLine(V2(cx - r * 0.45, cy), V2(cx + r * 0.45, cy), line, LINE * 1.6)
-        dl:AddLine(V2(cx, cy - r * 0.45), V2(cx, cy + r * 0.45), line, LINE * 1.6)
-    end
-
-    imgui.PushClipRect(V2(p.x + d(46), p.y), V2(p.x + w - d(42), p.y + h), true)
-    imgui.SetCursorScreenPos(V2(p.x + d(48), p.y + d(5)))
-    imgui.Text(it.name)
-    imgui.PushFont(fSmall)
-    imgui.SetCursorScreenPos(V2(p.x + d(48), p.y + h - d(5) - imgui.GetTextLineHeight()))
-    imgui.TextColored(dim, 'Цена скупки: ')
-    imgui.SameLine(0, 0)
-    imgui.TextColored((it.cur or 0) > 0 and accent or dim, price(it.cur))
-    imgui.PopFont()
-    imgui.PopClipRect()
-
-    imgui.SetCursorScreenPos(p)
-    imgui.Dummy(V2(w, h))
-    imgui.PopID()
-end
-
-local function itemRowRight(it, h, sel)
-    imgui.PushIDInt(it.id)
-    local dl = imgui.GetWindowDrawList()
-    local p = imgui.GetCursorScreenPos()
-    local w = imgui.GetContentRegionAvail().x
-    fill(dl, p.x, p.y, w, h, rowBg, d(9))
-    outline(dl, p.x, p.y, w, h, V4(0.6, 0.4, 1, 0.16), d(9))
-    fill(dl, p.x, p.y + d(10), d(3), ROW - d(20), accent, 2)
-    itemIcon(dl, p.x + d(9), p.y + (ROW - d(30)) / 2, d(30), it)
-
-    local removeX = p.x + w - BTN - d(8)
-    local fieldW = d(104)
-    local fieldX = removeX - d(6) - fieldW
-
-    imgui.PushClipRect(V2(p.x + d(46), p.y), V2(fieldX - d(4), p.y + ROW), true)
-    imgui.SetCursorScreenPos(V2(p.x + d(48), p.y + d(5)))
-    imgui.Text(it.name)
-    imgui.PushFont(fSmall)
-    imgui.SetCursorScreenPos(V2(p.x + d(48), p.y + ROW - d(5) - imgui.GetTextLineHeight()))
-    imgui.TextColored(dim, 'Сейчас: ' .. price(it.cur))
-    imgui.PopFont()
-    imgui.PopClipRect()
-
-    local frameH = imgui.GetFrameHeight()
-    if editing == it.id then
-        priceBuf[it.id] = priceBuf[it.id] or new.int(sel[it.id] or 0)
-        local buf = priceBuf[it.id]
-        imgui.SetCursorScreenPos(V2(fieldX, p.y + (ROW - frameH) / 2))
-        imgui.PushItemWidth(fieldW)
-        if editFocus then
-            imgui.SetKeyboardFocusHere(0)
-            editFocus = false
-        end
-        if imgui.InputInt('##pr', buf, 0, 0) then
-            buf[0] = max(0, min(buf[0], 2000000000))
-            sel[it.id] = buf[0]
-            dirty = true
-        end
-        imgui.PopItemWidth()
-        if imgui.IsItemDeactivated() then editing = nil end
-    else
-        local fh = d(32)
-        imgui.SetCursorScreenPos(V2(fieldX, p.y + (ROW - fh) / 2))
-        local fp = imgui.GetCursorScreenPos()
-        if imgui.InvisibleButton('##pr', V2(fieldW, fh)) and not isDragging() then
-            editing, editFocus = it.id, true
-            priceBuf[it.id] = new.int(sel[it.id] or 0)
-        end
-        fill(dl, fp.x, fp.y, fieldW, fh, V4(0.055, 0.048, 0.110, 1), d(8))
-        outline(dl, fp.x, fp.y, fieldW, fh, V4(0.6, 0.4, 1, 0.45), d(8))
-        local txt = number(sel[it.id])
-        local size = imgui.CalcTextSize(txt)
-        dl:AddText(V2(fp.x + fieldW - size.x - d(10), fp.y + (fh - size.y) / 2), rgba(textCol), txt)
-    end
-
-    imgui.SetCursorScreenPos(V2(removeX, p.y + (ROW - BTN) / 2))
-    local bp = imgui.GetCursorScreenPos()
-    local removed = imgui.InvisibleButton('##rm', V2(BTN, BTN))
-    fill(dl, bp.x, bp.y, BTN, BTN, imgui.IsItemActive() and V4(0.62, 0.13, 0.25, 1) or V4(0.20, 0.10, 0.18, 1), d(8))
-    outline(dl, bp.x, bp.y, BTN, BTN, V4(1, 0.35, 0.45, 0.7), d(8))
-    dl:AddLine(V2(bp.x + BTN * 0.3, bp.y + BTN / 2), V2(bp.x + BTN * 0.7, bp.y + BTN / 2), rgba(V4(1, 0.55, 0.62, 1)), LINE * 2)
-    if removed and not isDragging() then
-        sel[it.id] = nil
-        priceBuf[it.id] = nil
-        if editing == it.id then editing = nil end
-        selectionChanged()
-    end
-
-    if DAYS_ITEMS[it.id] then
-        local days = cfg.days[it.id] or -1
-        local y = p.y + ROW
-        imgui.PushFont(fSmall)
-        imgui.SetCursorScreenPos(V2(p.x + d(12), y + (DAYS_ROW - imgui.GetTextLineHeight()) / 2))
-        imgui.TextColored(dim, 'Срок скупки:')
-        imgui.PopFont()
-        imgui.SetCursorScreenPos(V2(p.x + d(104), y + d(3)))
-        if pill('##forever', d(96), d(28), 'Навсегда', days == -1) and not isDragging() then
-            days = days == -1 and 30 or -1
-            cfg.days[it.id] = days
-            daysBuf[it.id] = nil
-            dirty = true
-        end
-        if days ~= -1 then
-            daysBuf[it.id] = daysBuf[it.id] or new.int(days)
-            local buf = daysBuf[it.id]
-            imgui.SetCursorScreenPos(V2(p.x + d(212), y + (DAYS_ROW - frameH) / 2))
-            imgui.PushItemWidth(d(84))
-            if imgui.InputInt('##days', buf, 0, 0) then
-                buf[0] = max(1, min(buf[0], 9999))
-                cfg.days[it.id] = buf[0]
-                dirty = true
-            end
-            imgui.PopItemWidth()
-            imgui.PushFont(fSmall)
-            imgui.SetCursorScreenPos(V2(p.x + d(302), y + (DAYS_ROW - imgui.GetTextLineHeight()) / 2))
-            imgui.TextColored(dim, 'дн.')
-            imgui.PopFont()
+    if str:find('event.setActiveView', 1, true) then
+        if str:find('%[%s*null%s*%]') then
+            cef.ifaceOpen, cef.opened, cef.lastData = false, false, 0
+        elseif str:find('Inventory', 1, true) then
+            cef.ifaceOpen = true
         end
     end
 
-    imgui.SetCursorScreenPos(p)
-    imgui.Dummy(V2(w, h))
-    imgui.PopID()
-end
-
-local function beginList(id)
-    imgui.PushStyleColor(imgui.Col.ChildBg, clear)
-    imgui.BeginChild(id, V2(0, 0), false, 0)
-    imgui.PopStyleColor()
-    imgui.PushStyleVarVec2(imgui.StyleVar.ItemSpacing, V2(d(6), GAP))
-end
-
-local function endList()
-    imgui.PopStyleVar()
-    imgui.EndChild()
-end
-
-local function listLeft(sel)
-    local list = filteredItems()
-    beginList('##leftlist')
-    touchScroll('left')
-    if scrollTop then
-        scrollTop = false
-        imgui.SetScrollY(0)
+    if str:find("lvl", 1, true) and str:find('"slot"', 1, true) then
+        pcall(parseLevels, str)
     end
-    if #list > 0 then
-        drawVisible(list, function() return ROW end, itemRowLeft, sel)
-    else
-        local w, h = imgui.GetWindowWidth(), imgui.GetWindowHeight()
-        if #db.items == 0 then
-            imgui.SetCursorPosY(max(0, h / 2 - d(52)))
-            centered('Список товаров пуст', textCol)
-            centered('Загрузим все предметы ломбарда', dim)
-            imgui.Dummy(V2(1, d(4)))
-            imgui.SetCursorPosX((w - d(190)) / 2)
-            if button('##loadlist', d(190), d(38), 'Загрузить список', blueA, blueB, 'refresh') and not isDragging() then
-                startScan()
-            end
-        else
-            imgui.SetCursorPosY(max(0, h / 2 - d(20)))
-            centered('Ничего не найдено', textCol)
-            centered('Попробуйте другое название', dim)
+
+    
+    if str:find('event.inventory.playerInventory', 1, true)
+       and str:find('"type"%s*:%s*1%s*,%s*"items"') then
+        if str:find('"max_slot"', 1, true) and str:find('{"slot":0,', 1, true) then cef.inventory = {} end
+        pcall(parseInventory, str)
+        if str:find('"max_slot"', 1, true) then
+            cef.opened, cef.lastData = true, os.clock()
         end
     end
-    endList()
-end
 
-local function listRight(sel)
-    local list = pickedItems()
-    beginList('##rightlist')
-    touchScroll('right')
-    if #list > 0 then
-        drawVisible(list, function(it) return DAYS_ITEMS[it.id] and ROW + DAYS_ROW or ROW end, itemRowRight, sel)
-    else
-        imgui.SetCursorPosY(max(0, imgui.GetWindowHeight() / 2 - d(30)))
-        centered('Пока ничего не выбрано', textCol)
-        centered('Нажмите на товар слева', dim)
+    local bitsSlot = str:match('"slot"%s*:%s*(%d+)%s*,%s*"bits"')
+    if bitsSlot then cef.bitsSlot = tonumber(bitsSlot) end
+
+    local notHouse = has(str, "Вы не в доме")
+    if notHouse and ui.scanning then
+        ui.scanning = false
+        notify("Вы не в доме! Чтение уровней остановлено", "error")
     end
-    endList()
-end
 
-local function paneLeft(sel)
-    local frameH = imgui.GetFrameHeight()
-    imgui.PushItemWidth(imgui.GetContentRegionAvail().x - frameH - d(6))
-    imgui.InputTextWithHint('##search', 'Поиск среди ' .. #db.items .. ' товаров (название или ID)', ui.search, ffi.sizeof(ui.search))
-    imgui.PopItemWidth()
-    imgui.SameLine(0, d(6))
-    if iconButton('##refresh', 'refresh', frameH, accent) and not isDragging() then startScan() end
-    listLeft(sel)
-end
+    if not state.running then return end
 
-local function paneRight(sel)
-    local frameH = imgui.GetFrameHeight()
-    local width = imgui.GetWindowWidth()
-    local count = #pickedItems()
-    local y = imgui.GetCursorPosY()
-    imgui.PushFont(fSmall)
-    imgui.SetCursorPosY(y + (frameH - imgui.GetTextLineHeight()) / 2)
-    imgui.TextColored(dim, 'Выбрано: ' .. count .. (width > d(380) and '  |  нажмите на цену, чтобы изменить' or ''))
-    imgui.PopFont()
-    imgui.SameLine(width - d(8) - frameH)
-    imgui.SetCursorPosY(y)
-    if iconButton('##clr', 'trash', frameH, V4(1, 0.30, 0.40, 1)) and count > 0 and not isDragging() then
-        cfg.configs[cfg.active] = {}
-        resetEdit()
-        selectionChanged()
+    if has(str, "Вы успешно улучшили выбранную видеокарту") then
+        local level = tonumber(matchAny(str, "видеокарту до (%d+)%-го уровня")) or 0
+        signal.result = { kind = "success", level = level }
+    elseif has(str, "При улучшении видеокарты вы допустили техническую ошибку") then
+        signal.result = { kind = "error" }
+    elseif has(str, "смазк") and has(str, "нужн") then
+        signal.result = { kind = "nolube" }
+    elseif has(str, "уже прокачана до максимального уровня") then
+        signal.result = { kind = "max" }
+    elseif notHouse then
+        signal.result = { kind = "nothouse" }
+    elseif str:find('"styleInt":2', 1, true) then
+        local text = str:match('"text"%s*:%s*"(.-)"') or "Неизвестная ошибка сервера"
+        signal.result = { kind = "othererr", text = srcText(text) }
     end
-    listRight(cfg.configs[cfg.active])
 end
 
-local function paneBusy(w, h)
-    beginCard('##busy', w, h, d(12))
-    local width = imgui.GetWindowWidth()
-    local barW = min(width - d(40), d(380))
-    imgui.SetCursorPosY(max(d(8), h / 2 - d(78)))
-    imgui.PushFont(fBig)
-    centered(st.title, textCol)
-    imgui.PopFont()
-    imgui.Dummy(V2(0, d(6)))
-    local frac
-    if st.mode == 'await' then
-        centered('Откройте ломбард в меню бизнеса (/bmenu) и выберите его', dim)
-    elseif st.mode == 'scan' then
-        centered('Страница: ' .. st.page .. '  |  найдено товаров: ' .. st.found, dim)
-    else
-        centered('Выполнено: ' .. (st.done + st.fail) .. ' из ' .. st.total .. '  |  ошибок: ' .. st.fail, dim)
-        frac = min((st.done + st.fail) / max(st.total, 1), 1)
-    end
-    imgui.Dummy(V2(0, d(8)))
-    imgui.SetCursorPosX((width - barW) / 2)
-    progress(barW, d(10), frac)
-    imgui.Dummy(V2(0, d(16)))
-    imgui.SetCursorPosX((width - d(160)) / 2)
-    if button('##cancel', d(160), d(42), 'Отмена', redA, redB, 'trash') then stop('Операция отменена') end
-    imgui.EndChild()
+
+local function readRaw(bs)
+    local count = math.floor(raknetBitStreamGetNumberOfBitsUsed(bs) / 8)
+    if count < 2 or count > 700 then return nil end
+    raknetBitStreamResetReadPointer(bs)
+    local raw = {}
+    for i = 1, count do raw[i] = raknetBitStreamReadInt8(bs) % 256 end
+    raknetBitStreamResetReadPointer(bs)
+    return raw
 end
 
-local function tabMain(w, h)
-    local busy = st.mode ~= 'idle'
-    local gap, top = d(8), d(46)
 
-    imgui.SetCursorPos(V2(0, (top - imgui.GetFrameHeight()) / 2))
-    imgui.PushItemWidth(d(150))
-    if imgui.BeginCombo('##cfg', cfg.active) then
-        for _, name in ipairs(configNames()) do
-            if imgui.Selectable(name, name == cfg.active, 0, V2(0, d(34))) and name ~= cfg.active then
-                cfg.active = name
-                resetEdit()
-                selectionChanged()
-            end
+function HK.hookSendPacket(id, bs)
+    if id ~= PACKET_CEF or ownSend then return end
+    local ok, raw = pcall(readRaw, bs)
+    if not ok or not raw or #raw < 4 then return end
+
+    if raw[2] == 66 then
+        local value = raw[3] + raw[4] * 256
+        local iface = bit.band(value, 0x7FFF)
+        local open  = bit.band(value, 0x8000) ~= 0
+        if iface == IFACE_INV then
+            cef.ifaceOpen = open
+            if not open then cef.opened, cef.lastData = false, 0 end
         end
-        imgui.EndCombo()
+    elseif raw[2] == SEND_TYPE then
+        local good, fmt = learnFormat(raw)
+        if good then
+            pcall(function()
+                local cmd = raw[fmt.cmdPos]
+                local from = #fmt.head + fmt.lenW + 3
+                local chars = {}
+                for k = from, #raw do chars[#chars + 1] = string.char(raw[k]) end
+                local payload = table.concat(chars)
+                if payload:find('"action"', 1, true) then EV_USE = cmd
+                elseif payload:find('"from"', 1, true) then EV_MOVE = cmd
+                elseif payload:find('"slot"', 1, true) then EV_SELECT = cmd end
+            end)
+        end
+        if good and (not sendFmt or fmtKey(sendFmt) ~= fmtKey(fmt)) then
+            sendFmt = fmt
+            markDirty()
+            notify("Формат пакета изучен и сохранён", "success", 4)
+        end
     end
-    imgui.PopItemWidth()
-
-    imgui.SameLine(0, gap)
-    imgui.SetCursorPosY((top - d(26)) / 2)
-    toggle('##skip', 'skipsame')
-    imgui.SameLine(0, d(8))
-    imgui.SetCursorPosY((top - imgui.GetTextLineHeight()) / 2)
-    imgui.Text(w < d(760) and 'Пропуск' or 'Пропускать уже выставленные')
-
-    if not busy then
-        local bh = d(40)
-        local w1, w2 = buttonWidth('Выставить всё', true), buttonWidth('Снять всё', true)
-        imgui.SetCursorPos(V2(w - w1 - w2 - gap, (top - bh) / 2))
-        if button('##place', w1, bh, 'Выставить всё', blueA, blueB, 'plane') then startPlace(false) end
-        imgui.SetCursorPos(V2(w - w2, (top - bh) / 2))
-        if button('##remove', w2, bh, 'Снять всё', redA, redB, 'trash') then startPlace(true) end
-    end
-
-    local listH = h - top - gap
-    imgui.SetCursorPos(V2(0, top + gap))
-    if busy then
-        paneBusy(w, listH)
-        return
-    end
-
-    local leftW = floor((w - gap) / 2)
-    local sel = cfg.configs[cfg.active]
-    beginCard('##left', leftW, listH, d(8))
-    paneLeft(sel)
-    imgui.EndChild()
-    imgui.SetCursorPos(V2(leftW + gap, top + gap))
-    beginCard('##right', w - gap - leftW, listH, d(8))
-    paneRight(sel)
-    imgui.EndChild()
 end
 
-local STEPS = {
-    'Откройте меню командой /skup и нажмите кнопку обновления рядом с поиском. Скрипт отправит /bmenu - выберите нужный ломбард в меню бизнеса, дальше он сам пролистает все страницы скупки и соберёт список товаров.',
-    'Нажмите на товар слева, чтобы добавить его. Цену скупки меняйте справа: нажмите на цену и введите число.',
-    '"Выставить всё" - скрипт откроет /bmenu (выберите ломбард) и сам введёт ID и цену для каждого выбранного товара. Если у вас несколько ломбардов - выбирайте нужный.',
-    '"Снять всё" - так же, но ставит цену 0 для всех товаров, которые сейчас скупаются.',
-    'Можно создать несколько конфигов (вкладка "Настройки") и быстро переключаться между ними в верхней панели.',
-    'Если сервер не отвечает 10 секунд - операция сама отменяется. Кнопка "Отмена" останавливает её сразу.',
-    'Для "Сертификата Дополнения VIP" в строке товара можно выбрать срок: "Навсегда" (отправится -1) или число дней.',
-    'Иконки товаров берутся из models.zip игры (Android/data/com.rodina21.game.web/files). Если файла нет, рисуются значки-заглушки.',
-    'Списки прокручиваются перетаскиванием пальцем. Размер меню меняется в настройках. Настройки сохраняются в moonloader/config/AutoBuyPawn_mobile.lua.',
+local W, H       = 760, 540
+local S          = 1   
+local CONTENT_X  = 208
+local CONTENT_W  = 532
+
+local function V2(x, y) return imgui.ImVec2(x, y) end
+local function V4(r, g, b, a) return imgui.ImVec4(r, g, b, a or 1) end
+
+local pal = {
+    bg     = V4(0.040, 0.044, 0.068),
+    card   = V4(0.082, 0.090, 0.132),
+    card2  = V4(0.122, 0.134, 0.192),
+    card3  = V4(0.170, 0.186, 0.262),
+    border = V4(1, 1, 1, 0.07),
+    violet = V4(0.520, 0.400, 1.000),
+    pink   = V4(0.960, 0.360, 0.700),
+    cyan   = V4(0.200, 0.830, 0.960),
+    good   = V4(0.250, 0.860, 0.540),
+    bad    = V4(0.960, 0.320, 0.380),
+    warn   = V4(0.985, 0.790, 0.300),
+    text   = V4(0.950, 0.960, 0.985),
+    dim    = V4(0.560, 0.590, 0.690),
+    white  = V4(1, 1, 1),
+    tg     = V4(0.160, 0.620, 0.860),
 }
 
-local function tabInfo()
-    beginScroll('##infoscroll')
-    touchScroll('info', false)
-    local gap, pad = d(8), d(12)
-    local width = imgui.GetContentRegionAvail().x
-    local colW = floor((width - gap) / 2)
-    local textW = colW - pad * 2 - d(38)
-    local function height(i)
-        if not STEPS[i] then return 0 end
-        return max(d(56), imgui.CalcTextSize(STEPS[i], nil, false, textW).y + pad * 2)
+local fonts = {}
+
+local function lerp(a, b, t) return a + (b - a) * t end
+local function ease(t) return 1 - (1 - t) ^ 3 end
+
+local function mix(a, b, t)
+    return V4(lerp(a.x, b.x, t), lerp(a.y, b.y, t), lerp(a.z, b.z, t), lerp(a.w, b.w, t))
+end
+
+local uiAlpha, bx, by, frameDt = 1, 0, 0, 0.016
+local hoverState = {}
+
+local function C(color, alpha)
+    return imgui.GetColorU32Vec4(V4(color.x, color.y, color.z, (alpha or color.w) * uiAlpha))
+end
+
+local function winPoint(x, y)
+    local p = imgui.GetWindowPos()
+    return V2(p.x + (bx + x) * S, p.y + (by + y) * S)
+end
+
+local function cursor(x, y)
+    imgui.SetCursorPos(V2((bx + x) * S, (by + y) * S))
+end
+
+local function invBtn(id, size)
+    return imgui.InvisibleButton(id, V2(size.x * S, size.y * S))
+end
+
+
+local dlReal
+local dlProxy = {}
+function dlProxy:AddRectFilled(a, b, col, r) dlReal:AddRectFilled(a, b, col, (r or 0) * S) end
+function dlProxy:AddRect(a, b, col, r) dlReal:AddRect(a, b, col, (r or 0) * S) end
+function dlProxy:AddCircleFilled(p, r, col, n) dlReal:AddCircleFilled(p, r * S, col, n) end
+function dlProxy:AddCircle(p, r, col, n, th) dlReal:AddCircle(p, r * S, col, n, (th or 1) * S) end
+function dlProxy:AddLine(a, b, col, th) dlReal:AddLine(a, b, col, (th or 1) * S) end
+function dlProxy:AddTriangleFilled(a, b, c, col) dlReal:AddTriangleFilled(a, b, c, col) end
+function dlProxy:AddRectFilledMultiColor(a, b, c1, c2, c3, c4) dlReal:AddRectFilledMultiColor(a, b, c1, c2, c3, c4) end
+function dlProxy:AddText(p, col, s) dlReal:AddText(p, col, s) end
+function dlProxy:PushClipRect(a, b, i) dlReal:PushClipRect(a, b, i) end
+function dlProxy:PopClipRect() dlReal:PopClipRect() end
+
+local function getDL()
+    dlReal = imgui.GetWindowDrawList()
+    return dlProxy
+end
+
+local function hoverT(id, hovered)
+    if settings.lowPC then return hovered and 1 or 0 end
+    local v = hoverState[id] or 0
+    v = v + ((hovered and 1 or 0) - v) * math.min(1, frameDt * 14)
+    hoverState[id] = v
+    return v
+end
+
+local function fillRect(x, y, w, h, color, rounding, alpha)
+    getDL():AddRectFilled(winPoint(x, y), winPoint(x + w, y + h), C(color, alpha), rounding or 0)
+end
+
+local function strokeRect(x, y, w, h, color, rounding, alpha)
+    getDL():AddRect(winPoint(x, y), winPoint(x + w, y + h), C(color, alpha), rounding or 0)
+end
+
+local function gradientRect(x, y, w, h, left, right, alpha)
+    getDL():AddRectFilledMultiColor(winPoint(x, y), winPoint(x + w, y + h),
+        C(left, alpha), C(right, alpha), C(right, alpha), C(left, alpha))
+end
+
+local function glow(cx, cy, radius, color, alpha)
+    local dl = getDL()
+    for i = 1, 7 do
+        local k = i / 7
+        dl:AddCircleFilled(winPoint(cx, cy), radius * (1.1 - k * 0.85), C(color, alpha * 0.22), 32)
     end
-    local function step(i, h)
-        beginCard('##step' .. i, colW, h, pad)
-        local dl = imgui.GetWindowDrawList()
-        local wp = imgui.GetWindowPos()
-        local s = d(28)
-        gradient(dl, wp.x + pad, wp.y + pad, s, s, s / 2, V4(0.55, 0.32, 1, 1), V4(0.30, 0.45, 1, 1))
-        local num = tostring(i)
-        local size = imgui.CalcTextSize(num)
-        dl:AddText(V2(wp.x + pad + (s - size.x) / 2, wp.y + pad + (s - size.y) / 2), rgba(white), num)
-        imgui.SetCursorPos(V2(pad + d(38), pad))
-        imgui.TextWrapped(STEPS[i])
-        imgui.EndChild()
+end
+
+local function card(x, y, w, h, rounding)
+    fillRect(x, y, w, h, pal.card, rounding or 16)
+    strokeRect(x, y, w, h, pal.border, rounding or 16)
+end
+
+local function textSize(str, font)
+    if font then imgui.PushFont(font) end
+    local s = imgui.CalcTextSize(str)
+    if font then imgui.PopFont() end
+    return s.x / S, s.y / S
+end
+
+local function drawText(x, y, str, color, font, alpha)
+    if font then imgui.PushFont(font) end
+    getDL():AddText(winPoint(x, y), C(color or pal.text, alpha), str)
+    if font then imgui.PopFont() end
+end
+
+local ICON_CODES = {
+    ICON_FA_HOME = 0xf015, ICON_FA_TH_LARGE = 0xf009, ICON_FA_SLIDERS_H = 0xf1de, ICON_FA_CHART_BAR = 0xf080,
+    ICON_FA_TIMES = 0xf00d, ICON_FA_SYNC_ALT = 0xf2f1, ICON_FA_TRASH_ALT = 0xf2ed, ICON_FA_UNDO = 0xf0e2,
+    ICON_FA_STAR = 0xf005, ICON_FA_TINT = 0xf043, ICON_FA_CHECK = 0xf00c, ICON_FA_EXCLAMATION = 0xf12a,
+    ICON_FA_EXCLAMATION_TRIANGLE = 0xf071, ICON_FA_INFO = 0xf129, ICON_FA_PLAY = 0xf04b, ICON_FA_STOP = 0xf04d,
+    ICON_FA_HOURGLASS_HALF = 0xf252,
+}
+
+local iconsReady = false
+local iconCache = {}
+
+local function glyph(name)
+    if not iconsReady then return nil end
+    local g = iconCache[name]
+    if g == nil then
+        local code = ICON_CODES[name]
+        g = code and string.char(0xE0 + math.floor(code / 4096), 0x80 + math.floor(code / 64) % 64, 0x80 + code % 64) or false
+        iconCache[name] = g
     end
-    for i = 1, #STEPS, 2 do
-        local h = max(height(i), height(i + 1))
-        step(i, h)
-        if STEPS[i + 1] then
-            imgui.SameLine(0, gap)
-            step(i + 1, h)
+    return g or nil
+end
+
+local function drawGlyph(name, cx, cy, color, font, alpha)
+    local g = glyph(name)
+    if not g then return false end
+    local w, h = textSize(g, font)
+    drawText(cx - w / 2, cy - h / 2, g, color, font, alpha)
+    return true
+end
+
+local function withGlyph(name, label)
+    local g = glyph(name)
+    return g and (g .. "  " .. label) or label
+end
+
+local function textCenter(cx, y, str, color, font)
+    local w = textSize(str, font)
+    drawText(cx - w / 2, y, str, color, font)
+end
+
+local function textRight(rx, y, str, color, font)
+    local w = textSize(str, font)
+    drawText(rx - w, y, str, color, font)
+end
+
+local wrapCache, wrapCount = {}, 0
+
+local function wrapText(str, maxW, font, maxLines)
+    local key = str .. "|" .. maxW
+    local cached = wrapCache[key]
+    if cached then return cached end
+    local lines, current = {}, ""
+    for word in str:gmatch("%S+") do
+        local try = current == "" and word or (current .. " " .. word)
+        if textSize(try, font) > maxW and current ~= "" then
+            lines[#lines + 1] = current
+            current = word
+        else
+            current = try
         end
     end
-    beginCard('##infofoot', width, d(64), pad)
-    local wp = imgui.GetWindowPos()
-    icon(imgui.GetWindowDrawList(), 'info', wp.x + pad, wp.y + d(18), d(26), accent)
-    imgui.PushFont(fSmall)
-    imgui.SetCursorPos(V2(d(50), d(10)))
-    imgui.TextColored(dim, 'Команда открытия меню')
-    imgui.SetCursorPos(V2(d(50), d(13) + imgui.GetTextLineHeight()))
-    imgui.PopFont()
-    imgui.TextColored(accent, '/skup')
-    imgui.EndChild()
-    imgui.EndChild()
+    if current ~= "" then lines[#lines + 1] = current end
+    while #lines > (maxLines or 3) do table.remove(lines) end
+    if wrapCount > 60 then wrapCache, wrapCount = {}, 0 end
+    wrapCache[key] = lines
+    wrapCount = wrapCount + 1
+    return lines
 end
 
-local function tabSettings()
-    beginScroll('##setscroll')
-    touchScroll('settings', true)
-    local gap, pad = d(8), d(12)
-    local colW = floor((imgui.GetContentRegionAvail().x - gap) / 2)
-    local inner = colW - pad * 2
-
-    beginCard('##s1', colW, d(196), pad)
-    cardTitle('bolt', 'Скорость работы', accent)
-    local dl = imgui.GetWindowDrawList()
-    local wp = imgui.GetWindowPos()
-    local delay = ui.delay[0]
-    local line = imgui.GetCursorScreenPos()
-    imgui.PushFont(fBig)
-    imgui.TextColored(accent, delay .. ' мс')
-    imgui.PopFont()
-    local mode = delay == 0 and 'Турбо' or (delay <= 80 and 'Быстро' or 'Безопасно')
-    local mw, mh = imgui.CalcTextSize(mode).x + d(22), d(26)
-    local mx = wp.x + colW - pad - mw
-    fill(dl, mx, line.y, mw, mh, V4(accent.x, accent.y, accent.z, 0.18), mh / 2)
-    outline(dl, mx, line.y, mw, mh, V4(accent.x, accent.y, accent.z, 0.5), mh / 2)
-    dl:AddText(V2(mx + d(11), line.y + (mh - imgui.GetTextLineHeight()) / 2), rgba(accent), mode)
-    imgui.PushItemWidth(-1)
-    if imgui.SliderInt('##delay', ui.delay, 0, 800) then
-        cfg.delay = ui.delay[0]
-        dirty = true
+local function chip(id, label, x, y, w, h, active)
+    cursor(x, y)
+    local clicked = invBtn("##" .. id, V2(w, h))
+    local t = hoverT(id, imgui.IsItemHovered())
+    local round = h / 2
+    if active then
+        gradientRect(x + round, y, w - round * 2, h, pal.violet, pal.cyan)
+        fillRect(x, y, round * 2, h, pal.violet, round)
+        fillRect(x + w - round * 2, y, round * 2, h, pal.cyan, round)
+    else
+        fillRect(x, y, w, h, mix(pal.card2, pal.card3, t), round)
+        strokeRect(x, y, w, h, pal.violet, round, 0.45 * t)
     end
-    imgui.PopItemWidth()
-    imgui.PushStyleColor(imgui.Col.Text, dim)
-    imgui.TextWrapped('0 = максимально быстро. Если сервер кикает или зависает - поставьте 30-80')
-    imgui.PopStyleColor()
-    imgui.EndChild()
+    local tw, th = textSize(label, fonts.main)
+    drawText(x + (w - tw) / 2, y + (h - th) / 2, label, active and pal.white or mix(pal.dim, pal.text, t), fonts.main)
+    return clicked
+end
 
-    imgui.SameLine(0, gap)
+local function toggle(id, x, y, value)
+    cursor(x, y)
+    local clicked = invBtn("##" .. id, V2(52, 28))
+    local t = hoverState[id .. "v"] or (value and 1 or 0)
+    t = settings.lowPC and (value and 1 or 0) or t + ((value and 1 or 0) - t) * math.min(1, frameDt * 14)
+    hoverState[id .. "v"] = t
+    fillRect(x, y, 52, 28, mix(pal.card3, pal.violet, t), 14)
+    if t > 0.02 then fillRect(x, y, 52, 28, pal.cyan, 14, 0.35 * t) end
+    getDL():AddCircleFilled(winPoint(x + 14 + t * 24, y + 14), 10, C(pal.white), 20)
+    return clicked
+end
 
-    beginCard('##s2', colW, d(196), pad)
-    cardTitle('plane', 'Конфиги', blue)
-    imgui.TextColored(dim, 'Активный:')
-    imgui.SameLine(0, d(8))
-    imgui.TextColored(textCol, cfg.active)
-    imgui.Dummy(V2(1, d(2)))
-    local createW = buttonWidth('Создать')
-    imgui.PushItemWidth(inner - createW - d(8))
-    imgui.InputTextWithHint('##newcfg', 'Название нового конфига', ui.newName, ffi.sizeof(ui.newName))
-    imgui.PopItemWidth()
-    imgui.SameLine(0, d(8))
-    if button('##mkcfg', createW, imgui.GetFrameHeight(), 'Создать', blueA, blueB) then
-        local name = str(ui.newName):gsub('^%s+', ''):gsub('%s+$', '')
-        if name ~= '' and not cfg.configs[name] then
-            cfg.configs[name] = {}
-            cfg.active = name
-            resetEdit()
-            selectionChanged()
-            ffi.fill(ui.newName, ffi.sizeof(ui.newName))
+local function helpIcon(id, x, y, text)
+    cursor(x, y)
+    invBtn("##help" .. id, V2(22, 22))
+    local t = hoverT("help" .. id, imgui.IsItemHovered())
+    local cx, cy = x + 11, y + 11
+    local dl = getDL()
+    dl:AddCircleFilled(winPoint(cx, cy), 10, C(mix(pal.card3, pal.violet, t)), 20)
+    dl:AddCircle(winPoint(cx, cy), 10, C(pal.violet, 0.45 + 0.55 * t), 20, 1.2)
+    local tw, th = textSize("?", fonts.bold)
+    drawText(cx - tw / 2, cy - th / 2, "?", mix(pal.dim, pal.white, t), fonts.bold)
+    if t > 0.02 and (not ui.help or t > ui.help.t) then
+        ui.help = { text = text, x = bx + cx, y = by + cy, t = t }
+    end
+end
+
+local scrollState = {}
+
+local function scrollArea(id, x, y, w, h, contentH, drawContent)
+    cursor(x, y)
+    invBtn("##scroll" .. id, V2(w, h))
+    local hovered = imgui.IsItemHovered()
+    local active  = imgui.IsItemActive()
+
+    local s = scrollState[id]
+    if not s then
+        s = { pos = 0, shown = 0, vel = 0, dragging = false, lastY = 0 }
+        scrollState[id] = s
+    end
+
+    local maxScroll = math.max(0, contentH - h)
+    if hovered then
+        local wheel = imgui.GetIO().MouseWheel or 0
+        if wheel ~= 0 then s.pos = s.pos - wheel * 68; s.vel = 0 end
+    end
+
+    
+    local my = imgui.GetMousePos().y
+    if active then
+        if s.dragging then
+            local dy = (my - s.lastY) / S
+            s.pos = s.pos - dy
+            local v = -dy / math.max(frameDt, 0.004)
+            s.vel = clamp(s.vel * 0.6 + v * 0.4, -5000, 5000)
+        else
+            s.vel = 0
+        end
+        s.dragging, s.lastY = true, my
+    else
+        s.dragging = false
+        if math.abs(s.vel) > 12 then
+            s.pos = s.pos + s.vel * frameDt
+            s.vel = s.vel * math.max(0, 1 - frameDt * 3.5)
+        else
+            s.vel = 0
         end
     end
-    imgui.Dummy(V2(1, d(2)))
-    if button('##delcfg', inner, d(38), 'Удалить активный конфиг', redA, redB, 'trash') and #configNames() > 1 then
-        cfg.configs[cfg.active] = nil
-        cfg.active = configNames()[1]
-        resetEdit()
-        selectionChanged()
+    if s.pos < 0 or s.pos > maxScroll then s.vel = 0 end
+    s.pos = clamp(s.pos, 0, maxScroll)
+    if active or settings.lowPC or math.abs(s.vel) > 0 then
+        s.shown = s.pos
+    else
+        s.shown = lerp(s.shown, s.pos, math.min(1, frameDt * 16))
     end
-    imgui.EndChild()
 
-    beginCard('##s3', colW, d(150), pad)
-    cardTitle('gear', 'Размер меню', blue)
-    imgui.PushFont(fBig)
-    imgui.TextColored(blue, ui.scale[0] .. '%')
-    imgui.PopFont()
-    imgui.PushItemWidth(-1)
-    imgui.SliderInt('##scale', ui.scale, 60, 150, '%d%%')
-    imgui.PopItemWidth()
-    if imgui.IsItemDeactivatedAfterEdit() then
-        cfg.scale = ui.scale[0]
-        applyScale(cfg.scale)
-        dirty = true
+    local dl = getDL()
+    dl:PushClipRect(winPoint(x, y), winPoint(x + w, y + h), true)
+    drawContent(x, y - s.shown, y, y + h)
+    dl:PopClipRect()
+
+    if maxScroll > 0 then
+        local barH = math.max(30, h * h / contentH)
+        local barY = y + (h - barH) * (s.shown / maxScroll)
+        fillRect(x + w - 6, y, 4, h, pal.card2, 2)
+        fillRect(x + w - 6, barY, 4, barH, (hovered or active) and pal.violet or pal.card3, 2)
     end
-    imgui.PushStyleColor(imgui.Col.Text, dim)
-    imgui.TextWrapped('Применяется, когда отпустите ползунок')
-    imgui.PopStyleColor()
-    imgui.EndChild()
-
-    imgui.SameLine(0, gap)
-
-    beginCard('##s4', colW, d(150), pad)
-    cardTitle('trash', 'Кэш списка', V4(1, 0.30, 0.42, 1))
-    imgui.PushStyleColor(imgui.Col.Text, dim)
-    imgui.TextWrapped('Удаляет сохранённый список товаров. Выбранные товары и конфиги не затрагиваются - список можно загрузить заново.')
-    imgui.PopStyleColor()
-    imgui.Dummy(V2(1, d(4)))
-    if button('##clearcache', inner, d(38), 'Очистить список товаров', redA, redB, 'trash') then
-        db.items, db.time = {}, 0
-        reindex()
-        dirty = true
-    end
-    imgui.EndChild()
-
-    beginCard('##s5', colW * 2 + gap, d(120), pad)
-    cardTitle('crown', 'О скрипте', accent)
-    for _, row in ipairs({ { 'Скрипт', 'Lombard Helper Mobile' }, { 'Версия', '1.0' }, { 'Автор', 'Edward' }, { 'Команда меню', '/skup' } }) do
-        imgui.TextColored(dim, row[1] .. ':')
-        imgui.SameLine(0, d(8))
-        imgui.TextColored(accent, row[2])
-        imgui.SameLine(0, d(24))
-    end
-    imgui.EndChild()
-
-    imgui.Dummy(V2(1, d(4)))
-    imgui.EndChild()
 end
 
-local TABS = { { 'АвтоСкуп', 'cart', '##tab1' }, { 'Инфо', 'info', '##tab2' }, { 'Настройки', 'gear', '##tab3' } }
+local function tile(x, y, w, h, label, value, color, iconName)
+    card(x, y, w, h, 14)
+    fillRect(x + 12, y + 14, 3, h - 28, color, 2)
+    drawText(x + 24, y + 10, label, pal.dim, fonts.main)
+    if iconName then drawGlyph(iconName, x + w - 22, y + h - 24, color, fonts.main, 0.85) end
+    drawText(x + 24, y + h - 34, value, pal.text, fonts.big)
+end
 
-local function drawHeader(w)
-    local dl = imgui.GetWindowDrawList()
-    local wp = imgui.GetWindowPos()
-    local pad = d(10)
+local function drawRing(cx, cy, radius, thick, frac)
+    local dl = getDL()
+    local center = winPoint(cx, cy)
+    dl:AddCircle(center, radius, C(pal.card2), 64, thick)
+    if frac <= 0 then return end
+    local segs = math.max(4, math.floor(80 * frac))
+    local prev
+    for i = 0, segs do
+        local t = i / segs
+        local a = -math.pi / 2 + 2 * math.pi * frac * t
+        local pt = V2(center.x + math.cos(a) * radius * S, center.y + math.sin(a) * radius * S)
+        local col = C(mix(pal.violet, pal.cyan, t))
+        if prev then dl:AddLine(prev, pt, col, thick) end
+        dl:AddCircleFilled(pt, thick / 2, col, 12)
+        prev = pt
+    end
+end
 
-    icon(dl, 'crown', wp.x + pad, wp.y + d(12), d(28), accent, bg)
-    imgui.PushFont(fBig)
-    local titleW = imgui.CalcTextSize('Lombard Helper').x
-    imgui.SetCursorPos(V2(pad + d(38), d(5)))
-    imgui.TextColored(accent, 'Lombard Helper')
-    imgui.PopFont()
-    imgui.PushFont(fSmall)
-    imgui.SetCursorPos(V2(pad + d(38), d(27)))
-    imgui.TextColored(dim, 'AUTO BUY SYSTEM')
-    imgui.PopFont()
-
-    local x, th = pad + d(38) + titleW + d(18), d(36)
-    for i, t in ipairs(TABS) do
-        local tw = d(48) + imgui.CalcTextSize(t[1]).x
-        imgui.SetCursorPos(V2(x, (HEAD - th) / 2))
-        local p = imgui.GetCursorScreenPos()
-        if imgui.InvisibleButton(t[3], V2(tw, th)) then tab = i end
-        local on = tab == i
-        if on then
-            gradient(dl, p.x, p.y, tw, th, d(10), V4(0.55, 0.32, 1.0, 1), V4(0.36, 0.20, 0.86, 1))
-        elseif imgui.IsItemActive() then
-            fill(dl, p.x, p.y, tw, th, V4(1, 1, 1, 0.08), d(10))
+local function drawIcon(kind, cx, cy, color, alpha)
+    local dl = getDL()
+    local c = C(color, alpha)
+    if kind == "home" then
+        dl:AddTriangleFilled(winPoint(cx - 11, cy - 1), winPoint(cx, cy - 11), winPoint(cx + 11, cy - 1), c)
+        dl:AddRectFilled(winPoint(cx - 7, cy - 1), winPoint(cx + 7, cy + 9), c, 2)
+        dl:AddRectFilled(winPoint(cx - 2, cy + 3), winPoint(cx + 2, cy + 9), C(pal.card, alpha), 1)
+    elseif kind == "grid" then
+        for gx = 0, 1 do
+            for gy = 0, 1 do
+                local x, y = cx - 10 + gx * 11, cy - 10 + gy * 11
+                dl:AddRectFilled(winPoint(x, y), winPoint(x + 9, y + 9), c, 3)
+            end
         end
-        icon(dl, t[2], p.x + d(10), p.y + (th - d(20)) / 2, d(20), on and white or V4(0.55, 0.38, 0.95, 1), bg)
-        dl:AddText(V2(p.x + d(34), p.y + (th - imgui.GetTextLineHeight()) / 2), rgba(on and white or V4(0.72, 0.66, 0.95, 1)), t[1])
-        x = x + tw + d(6)
+    elseif kind == "sliders" then
+        local knobs = { -4, 5, -1 }
+        for i = 0, 2 do
+            local y = cy - 8 + i * 8
+            dl:AddLine(winPoint(cx - 10, y), winPoint(cx + 10, y), c, 2)
+            dl:AddCircleFilled(winPoint(cx + knobs[i + 1], y), 3.5, c, 12)
+        end
+    else
+        dl:AddRectFilled(winPoint(cx - 10, cy), winPoint(cx - 4, cy + 10), c, 2)
+        dl:AddRectFilled(winPoint(cx - 3, cy - 9), winPoint(cx + 3, cy + 10), c, 2)
+        dl:AddRectFilled(winPoint(cx + 4, cy - 4), winPoint(cx + 10, cy + 10), c, 2)
     end
-
-    local cs = d(38)
-    local cx = w - pad - cs
-    imgui.SetCursorPos(V2(cx, (HEAD - cs) / 2))
-    local cp = imgui.GetCursorScreenPos()
-    if imgui.InvisibleButton('##close', V2(cs, cs)) then shown[0] = false end
-    fill(dl, cp.x, cp.y, cs, cs, imgui.IsItemActive() and V4(0.62, 0.13, 0.25, 1) or V4(0.30, 0.10, 0.18, 1), d(10))
-    outline(dl, cp.x, cp.y, cs, cs, V4(1, 0.35, 0.45, 0.55), d(10))
-    local mx, my, o = cp.x + cs / 2, cp.y + cs / 2, cs * 0.17
-    dl:AddLine(V2(mx - o, my - o), V2(mx + o, my + o), rgba(white), LINE * 2.2)
-    dl:AddLine(V2(mx + o, my - o), V2(mx - o, my + o), rgba(white), LINE * 2.2)
-
-    local label, col = 'Онлайн', green
-    if st.mode ~= 'idle' then
-        label = st.mode == 'await' and 'Ожидание' or (st.mode == 'scan' and 'Загрузка' or 'Работает')
-        col = V4(1, 0.7, 0.2, 1)
-    end
-    local pw = d(46) + imgui.CalcTextSize(label).x
-    local px = cx - d(10) - pw
-    if px > x + d(6) then
-        local ph = d(32)
-        local py = wp.y + (HEAD - ph) / 2
-        fill(dl, wp.x + px, py, pw, ph, V4(0.10, 0.09, 0.18, 1), ph / 2)
-        outline(dl, wp.x + px, py, pw, ph, V4(col.x, col.y, col.z, 0.35), ph / 2)
-        local pulse = 0.5 + 0.5 * math.sin(os.clock() * 3)
-        dl:AddCircleFilled(V2(wp.x + px + d(16), py + ph / 2), d(4) + d(4) * pulse, rgba(V4(col.x, col.y, col.z, 0.22 * (1 - pulse) + 0.04)), 20)
-        dl:AddCircleFilled(V2(wp.x + px + d(16), py + ph / 2), d(4), rgba(col), 16)
-        dl:AddText(V2(wp.x + px + d(28), py + (ph - imgui.GetTextLineHeight()) / 2), rgba(col), label)
-    end
-
-    dl:AddLine(V2(wp.x + pad, wp.y + HEAD), V2(wp.x + w - pad, wp.y + HEAD), rgba(V4(0.6, 0.4, 1, 0.22)), LINE)
 end
 
-local styleReady = false
+local TABS = {
+    { name = "Главная",    icon = "home", glyph = "ICON_FA_HOME",    sub = "Автоматическое улучшение видеокарт" },
+    { name = "Инвентарь",  icon = "grid", glyph = "ICON_FA_TH_LARGE",    sub = "Видеокарты и их уровни" },
+    { name = "Настройки",  icon = "sliders", glyph = "ICON_FA_SLIDERS_H", sub = "Цель улучшения и количество карт" },
+    { name = "Статистика", icon = "chart", glyph = "ICON_FA_CHART_BAR",   sub = "Итоги текущей сессии" },
+}
 
-local function resize()
-    ROW, GAP, DAYS_ROW, BTN, HEAD = d(46), d(5), d(36), d(34), d(52)
-end
-resize()
-
-local function setStyle()
-    local s = imgui.GetStyle()
-    s.WindowRounding, s.ChildRounding, s.FrameRounding = d(14), d(10), d(8)
-    s.GrabRounding, s.ScrollbarRounding, s.ScrollbarSize = d(8), d(8), d(7)
-    s.PopupRounding = d(10)
-    s.GrabMinSize = d(24)
-    s.ItemSpacing = V2(d(6), d(6))
-    s.FramePadding = V2(d(8), d(6))
-    s.WindowBorderSize, s.FrameBorderSize, s.ChildBorderSize = LINE, LINE, LINE
-    local c, col = s.Colors, imgui.Col
-    c[col.WindowBg] = bg
-    c[col.ChildBg] = card
-    c[col.PopupBg] = V4(0.08, 0.07, 0.15, 1)
-    c[col.Border] = V4(0.55, 0.38, 1.0, 0.22)
-    c[col.Text] = textCol
-    c[col.Button] = rowBg
-    c[col.ButtonHovered] = V4(0.30, 0.20, 0.60, 1)
-    c[col.ButtonActive] = accentDark
-    c[col.FrameBg] = V4(0.055, 0.048, 0.110, 1)
-    c[col.FrameBgHovered] = V4(0.12, 0.10, 0.22, 1)
-    c[col.FrameBgActive] = V4(0.16, 0.12, 0.30, 1)
-    c[col.ScrollbarBg] = clear
-    c[col.ScrollbarGrab] = V4(0.44, 0.24, 0.92, 0.7)
-    c[col.ScrollbarGrabHovered] = accent
-    c[col.ScrollbarGrabActive] = accent
-    c[col.Header] = V4(0.30, 0.20, 0.60, 0.6)
-    c[col.HeaderHovered] = V4(0.40, 0.25, 0.80, 0.8)
-    c[col.HeaderActive] = V4(0.44, 0.24, 0.92, 0.9)
-    c[col.SliderGrab] = accent
-    c[col.SliderGrabActive] = accent
+local function drawBackground()
+    if settings.lowPC then return end
+    local t = os.clock()
+    glow(300, 60, 220, pal.violet, 0.60 + 0.15 * math.sin(t * 0.8))
+    glow(470, H - 20, 170, pal.cyan, 0.45 + 0.12 * math.sin(t * 0.7 + 1.5))
 end
 
-applyScale = function(percent)
-    zoom = max(0.6, min((tonumber(percent) or 100) / 100, 1.5))
-    resize()
-    if styleReady then
-        setStyle()
-        pcall(function() imgui.GetIO().FontGlobalScale = zoom end)
+local function drawSidebar()
+    local dl = getDL()
+    fillRect(12, 12, 176, H - 24, pal.card, 18)
+    strokeRect(12, 12, 176, H - 24, pal.border, 18)
+
+    local white = C(pal.white)
+    dl:AddRectFilled(winPoint(33, 41), winPoint(65, 59), white, 3)
+    dl:AddRectFilled(winPoint(31, 38), winPoint(35, 62), white, 1)
+    dl:AddRectFilled(winPoint(40, 59), winPoint(60, 62), white, 1)
+    for i = 0, 1 do
+        local fx = 44 + i * 13
+        dl:AddCircleFilled(winPoint(fx, 50), 5.5, C(pal.violet), 16)
+        dl:AddCircleFilled(winPoint(fx, 50), 1.8, white, 8)
+        dl:AddLine(winPoint(fx - 4, 50), winPoint(fx + 4, 50), white, 1.2)
+        dl:AddLine(winPoint(fx, 46), winPoint(fx, 54), white, 1.2)
     end
+    drawText(78, 28, u8("Auto Upgrade"), pal.text, fonts.bold)
+    drawText(78, 48, u8("Cards"), pal.dim, fonts.main)
+    gradientRect(26, 92, 148, 1, pal.violet, pal.cyan, 0.6)
+
+    local targetY = 112 + (ui.tab - 1) * 54
+    ui.navY = (ui.navY and not settings.lowPC) and lerp(ui.navY, targetY, math.min(1, frameDt * 12)) or targetY
+    fillRect(24, ui.navY, 152, 46, pal.violet, 14, 0.20)
+    strokeRect(24, ui.navY, 152, 46, pal.violet, 14, 0.45)
+    fillRect(24, ui.navY + 12, 4, 22, pal.cyan, 2)
+
+    for i, tab in ipairs(TABS) do
+        local y = 112 + (i - 1) * 54
+        cursor(24, y)
+        if invBtn("##tab" .. i, V2(152, 46)) and ui.tab ~= i then
+            ui.tab, ui.tabT = i, 0
+        end
+        local t = hoverT("tab" .. i, imgui.IsItemHovered())
+        local active = ui.tab == i
+        if not active and t > 0.01 then fillRect(24, y, 152, 46, pal.card2, 14, t) end
+        local col = active and pal.text or mix(pal.dim, pal.text, t)
+        local iconColor = active and pal.cyan or col
+        if not drawGlyph(tab.glyph, 50, y + 23, iconColor, fonts.big) then
+            drawIcon(tab.icon, 50, y + 23, iconColor)
+        end
+        drawText(72, y + 13, u8(tab.name), col, fonts.bold)
+    end
+
+    local label, sx, widths, total = "By Stalin", 0, {}, 0
+    for i = 1, #label do
+        local ch = label:sub(i, i)
+        widths[i] = ch == " " and 8 or textSize(ch, fonts.bold)
+        total = total + widths[i] + 3
+    end
+    sx = 100 - (total - 3) / 2
+    gradientRect(26, H - 78, 148, 1, pal.cyan, pal.violet, 0.5)
+    local x = sx
+    for i = 1, #label do
+        local ch = label:sub(i, i)
+        if ch ~= " " then drawText(x, H - 66, ch, mix(pal.violet, pal.cyan, (i - 1) / (#label - 1)), fonts.bold) end
+        x = x + widths[i] + 3
+    end
+    textCenter(100, H - 42, "v" .. VERSION, pal.dim, fonts.main)
+end
+
+local function drawTelegramButton(x, y)
+    local dl = getDL()
+    cursor(x, y)
+    local clicked = invBtn("##tg", V2(36, 36))
+    local t = hoverT("tg", imgui.IsItemHovered())
+    ui.tgHover = t
+    dl:AddCircleFilled(winPoint(x + 18, y + 18), 19 + t * 3, C(pal.tg, 0.18 + 0.2 * t), 32)
+    dl:AddCircleFilled(winPoint(x + 18, y + 18), 17, C(mix(pal.tg, V4(0.30, 0.74, 0.96), t)), 32)
+    local cx, cy = x + 18, y + 18
+    local function pt(px, py) return winPoint(cx + px * 1.5, cy + py * 1.5) end
+    dl:AddTriangleFilled(pt(5.8, -5.6), pt(-6.6, -0.6), pt(-2.0, 1.6), C(pal.white))
+    dl:AddTriangleFilled(pt(5.8, -5.6), pt(-2.0, 1.6), pt(0.2, 5.4), C(pal.white, 0.88))
+    dl:AddTriangleFilled(pt(-2.0, 1.6), pt(0.2, 5.4), pt(1.6, 3.0), C(pal.white, 0.62))
+    return clicked
+end
+
+local function drawCloseButton(x, y)
+    local dl = getDL()
+    cursor(x, y)
+    local clicked = invBtn("##close", V2(36, 36))
+    local t = hoverT("close", imgui.IsItemHovered())
+    fillRect(x, y, 36, 36, mix(pal.card2, pal.bad, t), 12)
+    local color = mix(pal.dim, pal.white, t)
+    if not drawGlyph("ICON_FA_TIMES", x + 18, y + 18, color, fonts.bold) then
+        local c = C(color)
+        dl:AddLine(winPoint(x + 12, y + 12), winPoint(x + 24, y + 24), c, 2)
+        dl:AddLine(winPoint(x + 24, y + 12), winPoint(x + 12, y + 24), c, 2)
+    end
+    return clicked
+end
+
+local function drawTgTooltip()
+    local t = ui.tgHover or 0
+    if t < 0.02 or ui.tgStart then return end
+    local label = u8("Переход в тгк")
+    local w = textSize(label, fonts.bold) + 32
+    local x = W - 14 - w + (1 - t) * 8
+    local y = 66 - (1 - t) * 6
+    local save = uiAlpha
+    uiAlpha = uiAlpha * t
+    fillRect(x - 2, y - 2, w + 4, 40, pal.tg, 14, 0.12)
+    fillRect(x, y, w, 36, pal.card2, 12, 0.98)
+    strokeRect(x, y, w, 36, pal.tg, 12, 0.7)
+    drawText(x + 16, y + 8, label, pal.text, fonts.bold)
+    uiAlpha = save
+end
+
+local TG_DURATION = 2.5
+local TG_LAND_AT    = 1.07
+local TG_OPEN_AT    = 1.45
+local TG_START      = { x = CONTENT_X + CONTENT_W - 94 + 18, y = 40 }
+local TG_CONTROL    = { x = 300, y = 10 }
+local TG_TARGET     = { x = W / 2, y = H / 2 - 36 }
+
+local function backOut(x)
+    local c1 = 1.70158
+    local c3 = c1 + 1
+    return 1 + c3 * (x - 1) ^ 3 + c1 * (x - 1) ^ 2
+end
+
+local function tgCurve(s)
+    local k = 1 - s
+    local x = k * k * TG_START.x + 2 * k * s * TG_CONTROL.x + s * s * TG_TARGET.x
+    local y = k * k * TG_START.y + 2 * k * s * TG_CONTROL.y + s * s * TG_TARGET.y
+    local dx = 2 * k * (TG_CONTROL.x - TG_START.x) + 2 * s * (TG_TARGET.x - TG_CONTROL.x)
+    local dy = 2 * k * (TG_CONTROL.y - TG_START.y) + 2 * s * (TG_TARGET.y - TG_CONTROL.y)
+    return x, y, (math.atan2 or math.atan)(dy, dx)
+end
+
+local function drawPlane(x, y, angle, scale, alpha)
+    local dl = getDL()
+    local c, s = math.cos(angle), math.sin(angle)
+    local function pt(px, py)
+        return winPoint(x + (px * c - py * s) * scale, y + (px * s + py * c) * scale)
+    end
+    dl:AddTriangleFilled(pt(9, 0), pt(-8, -5.5), pt(-3, 0.5), C(pal.white, alpha))
+    dl:AddTriangleFilled(pt(9, 0), pt(-3, 0.5), pt(-4.5, 6), C(pal.white, 0.86 * alpha))
+    dl:AddTriangleFilled(pt(-3, 0.5), pt(-4.5, 6), pt(-1, 2.8), C(pal.white, 0.6 * alpha))
+end
+
+local function drawTgAnimation(menuA)
+    if not ui.tgStart then return end
+    local t = os.clock() - ui.tgStart
+    if t >= TG_DURATION then
+        ui.tgStart = nil
+        return
+    end
+    if t >= TG_OPEN_AT and not ui.tgOpened then
+        ui.tgOpened = true
+        pending = "link"
+    end
+
+    cursor(0, 0)
+    invBtn("##tgblock", V2(W, H))
+
+    local fadeIn  = ease(math.min(1, t / 0.3))
+    local fadeOut = 1 - ease(clamp((t - (TG_DURATION - 0.45)) / 0.45, 0, 1))
+    local backIn  = ease(math.min(1, t / 0.16))
+    local saved = uiAlpha
+
+    local dl = getDL()
+    uiAlpha = menuA * backIn * fadeOut
+    fillRect(0, 0, W, H, V4(0.015, 0.05, 0.09), 22, 1)
+
+    uiAlpha = menuA * fadeIn * fadeOut
+    dl:PushClipRect(winPoint(7, 7), winPoint(W - 7, H - 7), true)
+    if not settings.lowPC then glow(TG_TARGET.x, TG_TARGET.y, 260, pal.tg, 0.55 * ease(clamp((t - 0.5) / 0.6, 0, 1))) end
+
+    local origin = winPoint(TG_START.x, TG_START.y)
+    for i = 0, 2 do
+        local p = (t - 0.05 - i * 0.22) / 1.2
+        if p > 0 and p < 1 then
+            dl:AddCircle(origin, ease(p) * 620, C(pal.tg, (1 - p) * 0.6), 64, 2.5)
+        end
+    end
+
+    local flight = clamp((t - 0.12) / 0.95, 0, 1)
+    if flight < 1 then
+        local s = ease(flight)
+        for k = 14, 1, -1 do
+            local sk = s - k * 0.028
+            if sk > 0 then
+                local tx, ty = tgCurve(sk)
+                dl:AddCircleFilled(winPoint(tx, ty), 6 * (1 - k / 16), C(pal.cyan, (1 - k / 15) * 0.55), 12)
+            end
+        end
+        local x, y, angle = tgCurve(s)
+        dl:AddCircleFilled(winPoint(x, y), 26, C(pal.tg, 0.22), 24)
+        drawPlane(x, y, angle, 2.1, 1)
+    end
+
+    local lt = t - TG_LAND_AT
+    if lt > 0 then
+        local cx, cy = TG_TARGET.x, TG_TARGET.y
+        local R = 44 * backOut(clamp(lt / 0.5, 0, 1))
+        local c = winPoint(cx, cy)
+
+        dl:AddCircleFilled(c, R + 16 + 5 * math.sin(t * 6), C(pal.tg, 0.16), 40)
+        dl:AddCircleFilled(c, R, C(pal.tg), 40)
+        dl:AddCircleFilled(winPoint(cx - R * 0.18, cy - R * 0.22), R * 0.72, C(V4(0.34, 0.76, 0.98), 0.55), 32)
+        drawPlane(cx - 1, cy + 1 + 2 * math.sin(t * 5), -0.35, R / 44 * 3.3, 1)
+
+        for i = 0, 13 do
+            local a = t * 4.5 - i * 0.2
+            local pt = winPoint(cx + math.cos(a) * (R + 20), cy + math.sin(a) * (R + 20))
+            dl:AddCircleFilled(pt, 4.2 - i * 0.26, C(pal.cyan, 1 - i / 14), 10)
+        end
+
+        local p = clamp(lt / 0.9, 0, 1)
+        for i = 1, 16 do
+            local a = i * math.pi * 2 / 16 + 0.2
+            local dist = R + 10 + ease(p) * (50 + (i % 3) * 28)
+            dl:AddCircleFilled(winPoint(cx + math.cos(a) * dist, cy + math.sin(a) * dist),
+                4 * (1 - p), C(i % 2 == 0 and pal.cyan or pal.white, 1 - p), 8)
+        end
+
+        local textA = ease(clamp((lt - 0.15) / 0.4, 0, 1))
+        local title = u8("Переход в тгк")
+        local w = textSize(title, fonts.huge)
+        drawText(cx - w / 2, cy + R + 22, title, pal.text, fonts.huge, textA)
+        local sub = t < TG_OPEN_AT and (u8("Открываю Telegram") .. string.rep(".", math.floor(t * 4) % 4)) or u8("Готово!")
+        local sw = textSize(sub, fonts.main)
+        drawText(cx - sw / 2, cy + R + 66, sub, t < TG_OPEN_AT and pal.dim or pal.good, fonts.main, textA)
+
+        local barW, barX, barY = 240, cx - 120, cy + R + 96
+        fillRect(barX, barY, barW, 6, pal.card2, 3, textA)
+        local fill = barW * clamp(lt / (TG_OPEN_AT - TG_LAND_AT + 0.35), 0, 1)
+        if fill > 4 then
+            fillRect(barX, barY, fill, 6, pal.tg, 3, textA)
+            gradientRect(barX + 3, barY, fill - 6, 6, pal.tg, pal.cyan, textA)
+        end
+    end
+
+    dl:PopClipRect()
+    uiAlpha = saved
+end
+
+local function drawHelpTooltip()
+    local help = ui.help
+    if not help or ui.tgStart then return end
+    local lines = wrapText(help.text, 300, fonts.main, 7)
+    local w, h = 328, 22 + #lines * 19
+    local x = clamp(help.x - w / 2, 12, W - 12 - w)
+    local y = help.y + 20
+    if y + h > H - 10 then y = help.y - 20 - h end
+    local saved = uiAlpha
+    uiAlpha = uiAlpha * help.t
+    fillRect(x - 2, y - 2, w + 4, h + 4, pal.violet, 14, 0.12)
+    fillRect(x, y, w, h, pal.card2, 12, 0.98)
+    strokeRect(x, y, w, h, pal.violet, 12, 0.6)
+    for i, line in ipairs(lines) do
+        drawText(x + 14, y + 11 + (i - 1) * 19, line, pal.text, fonts.main)
+    end
+    uiAlpha = saved
+end
+
+local function drawHeader()
+    local tab = TABS[ui.tab]
+    drawText(0, 24, u8(tab.name), pal.text, fonts.huge)
+    drawText(2, 62, u8(tab.sub), pal.dim, fonts.main)
+end
+
+local function drawStartButton()
+    local x, y, w, h = 0, 398, CONTENT_W, 58
+    cursor(x, y)
+    local clicked = invBtn("##startstop", V2(w, h))
+    local t = hoverT("startstop", imgui.IsItemHovered())
+    local running = state.running
+    local colA = running and pal.bad or pal.violet
+    local colB = running and pal.pink or pal.cyan
+    if state.stopping then colA, colB = pal.card3, pal.card3 end
+    colA, colB = mix(colA, pal.white, t * 0.12), mix(colB, pal.white, t * 0.12)
+
+    local lowPC = settings.lowPC
+    local pulse = (running and not lowPC) and (0.5 + 0.5 * math.sin(os.clock() * 3)) or 0
+    if not lowPC then fillRect(x - 3, y - 3, w + 6, h + 6, colA, 20, 0.10 + 0.10 * t + 0.10 * pulse) end
+    local dl = getDL()
+    dl:AddRectFilled(winPoint(x, y), winPoint(x + w, y + h), C(colA), 18)
+    dl:AddRectFilled(winPoint(x + w - 44, y), winPoint(x + w, y + h), C(colB), 18)
+    gradientRect(x + 18, y, w - 36, h, colA, colB)
+
+    if running and not state.stopping and not lowPC then
+        local sheen = (os.clock() * 0.45) % 1
+        local sx = x + 20 + (w - 100) * sheen
+        gradientRect(sx, y + 4, 40, h - 8, V4(1, 1, 1, 0), V4(1, 1, 1, 0.20))
+        gradientRect(sx + 40, y + 4, 40, h - 8, V4(1, 1, 1, 0.20), V4(1, 1, 1, 0))
+    end
+    strokeRect(x, y, w, h, pal.white, 18, 0.12)
+
+    local label = u8(state.stopping and "ОСТАНОВКА..." or (running and "ОСТАНОВИТЬ" or "ЗАПУСТИТЬ"))
+    label = withGlyph(state.stopping and "ICON_FA_HOURGLASS_HALF" or (running and "ICON_FA_STOP" or "ICON_FA_PLAY"), label)
+    local tw, th = textSize(label, fonts.big)
+    drawText(x + (w - tw) / 2, y + (h - th) / 2, label, pal.white, fonts.big)
+
+    if clicked and not pending then
+        pending = running and "stop" or "start"
+    end
+end
+
+local function pageMain()
+    card(0, 86, 236, 232)
+    local target = settings.cardsNum > 0 and math.min(1, state.done / settings.cardsNum) or 0
+    ui.ring = settings.lowPC and target or lerp(ui.ring, target, math.min(1, frameDt * 6))
+    drawRing(118, 186, 64, 12, ui.ring)
+    textCenter(118, 186 - 22, string.format("%d%%", math.floor(ui.ring * 100 + 0.5)), pal.text, fonts.huge)
+    textCenter(118, 186 + 18, string.format("%d / %d", state.done, settings.cardsNum), pal.dim, fonts.main)
+    textCenter(118, 284, u8("карт улучшено"), pal.dim, fonts.main)
+
+    card(252, 86, 280, 94)
+    local pulse = settings.lowPC and 1 or (0.55 + 0.45 * math.sin(os.clock() * 4))
+    local running = state.running
+    local dotColor = running and pal.good or pal.dim
+    if running and not settings.lowPC then fillRect(264, 104, 12, 12, pal.good, 6, 0.25 * pulse) end
+    getDL():AddCircleFilled(winPoint(274, 110), 5, C(dotColor, running and pulse or 1), 16)
+    local statusText = state.stopping and u8("ОСТАНАВЛИВАЮ") or (running and (u8("РАБОТАЕТ") .. string.rep(".", ui.dots)) or u8("ОСТАНОВЛЕН"))
+    drawText(290, 99, statusText, running and pal.good or pal.dim, fonts.bold)
+
+    local message, color = ui.message, pal.dim
+    if ui.status == "success" then color = pal.good
+    elseif ui.status == "error" then color = pal.bad
+    elseif ui.status == "info" then color = pal.cyan end
+    if message == "" then
+        message = running and u8("Идёт улучшение...") or u8("Встаньте у стола и нажмите ЗАПУСТИТЬ")
+    end
+    for i, line in ipairs(wrapText(message, 250, fonts.main, 3)) do
+        drawText(268, 128 + (i - 1) * 17, line, color, fonts.main)
+    end
+
+    local level = (running and cef.current) and tostring(cardLevel(cef.current)) or "-"
+    tile(252, 190, 88, 76, u8("Уровень"), level, pal.violet, "ICON_FA_STAR")
+    tile(348, 190, 88, 76, u8("Попыток"), tostring(stats.curAttempts), pal.cyan, "ICON_FA_SYNC_ALT")
+    tile(444, 190, 88, 76, u8("Смазки"), cef.lube and tostring(cef.lube) or "?", pal.pink, "ICON_FA_TINT")
+
+    card(252, 276, 280, 42, 14)
+    drawText(268, 288, u8("Время сессии"), pal.dim, fonts.main)
+    textRight(516, 286, formatTime(state.sessionTime), pal.cyan, fonts.bold)
+
+    card(0, 328, CONTENT_W, 56, 14)
+    local cols = { 22, 202, 382 }
+    local names = { u8("Целевой уровень"), u8("Количество карт"), u8("Чтение уровней") }
+    local values = { tostring(settings.needLVL), tostring(settings.cardsNum), u8(settings.scanLevels and "ВКЛ" or "ВЫКЛ") }
+    for i = 1, 3 do
+        drawText(cols[i], 337, names[i], pal.dim, fonts.main)
+        drawText(cols[i], 357, values[i], i == 3 and (settings.scanLevels and pal.good or pal.dim) or pal.text, fonts.bold)
+    end
+
+    drawStartButton()
+    textCenter(CONTENT_W / 2, 472, u8("Перед запуском встаньте у стола в подвале"), pal.dim, fonts.main)
+end
+
+local function pageInventory()
+    card(0, 86, CONTENT_W, 400)
+    drawText(20, 102, u8("Видеокарты в инвентаре"), pal.text, fonts.bold)
+
+    local slots = {}
+    for slot in pairs(knownCards) do slots[#slots + 1] = slot end
+    table.sort(slots)
+    drawText(232, 104, u8("Всего: ") .. #slots, pal.dim, fonts.main)
+
+    local busy = state.running or ui.scanning
+    if chip("scan", withGlyph("ICON_FA_SYNC_ALT", u8(ui.scanning and "Читаю..." or "Обновить")), 328, 98, 96, 30, false) then
+        if state.running then
+            notify("Остановите улучшение, чтобы обновить инвентарь", "warn")
+        elseif not ui.scanning then
+            pending = "scan"
+        end
+    end
+    if chip("clear", withGlyph("ICON_FA_TRASH_ALT", u8("Очистить")), 430, 98, 94, 30, false) then
+        if busy then
+            notify("Дождитесь окончания работы, затем очистите данные", "warn")
+        else
+            pending = "clear"
+        end
+    end
+
+    if #slots == 0 then
+        textCenter(CONTENT_W / 2, 270, u8("Данных нет"), pal.text, fonts.bold)
+        textCenter(CONTENT_W / 2, 298, u8("Нажмите «Обновить», чтобы прочитать уровни видеокарт"), pal.dim, fonts.main)
+        return
+    end
+
+    local cols, cw, ch, gap = 5, 92, 60, 8
+    local slotWord, levelWord = u8("Слот "), u8("Ур. ")
+    local contentH = math.ceil(#slots / cols) * (ch + gap)
+
+    scrollArea("cards", 10, 142, 512, 336, contentH, function(ox, oy, top, bottom)
+        for i, slot in ipairs(slots) do
+            local x = ox + ((i - 1) % cols) * (cw + gap)
+            local y = oy + math.floor((i - 1) / cols) * (ch + gap)
+            if y > top - ch and y < bottom then
+                local level   = cardLevel(slot)
+                local done    = level >= settings.needLVL
+                local current = state.running and cef.current == slot
+                local accent  = done and pal.good or (current and pal.violet or pal.cyan)
+
+                fillRect(x, y, cw, ch, pal.card2, 12)
+                if current then
+                    strokeRect(x, y, cw, ch, pal.violet, 12, settings.lowPC and 1 or (0.5 + 0.5 * math.sin(os.clock() * 5)))
+                end
+                drawText(x + 10, y + 6, slotWord .. slot, pal.dim, fonts.main)
+                drawText(x + 10, y + 24, levelWord .. level, done and pal.good or pal.text, fonts.bold)
+                local barW = cw - 20
+                local frac = clamp((level - 1) / math.max(1, settings.needLVL - 1), 0, 1)
+                fillRect(x + 10, y + ch - 11, barW, 5, pal.bg, 3)
+                if frac > 0 then fillRect(x + 10, y + ch - 11, math.max(5, barW * frac), 5, accent, 3) end
+            end
+        end
+    end)
+end
+
+local function sliderCard(y, title, id, vmin, vmax, format, presets, current, onPick, onSlide, tip)
+    card(0, y, CONTENT_W, 108)
+    drawText(20, y + 14, title, pal.text, fonts.bold)
+    helpIcon(id, 20 + textSize(title, fonts.bold) + 10, y + 13, tip)
+    textRight(512, y + 14, u8(string.format(format, current)), pal.cyan, fonts.bold)
+
+    cursor(20, y + 36)
+    invBtn("##" .. id, V2(492, 30))
+    local hovered, active = imgui.IsItemHovered(), imgui.IsItemActive()
+    if active then
+        local rel = ((imgui.GetMousePos().x - imgui.GetWindowPos().x) / S - bx - 20) / 492
+        local value = clamp(math.floor(vmin + rel * (vmax - vmin) + 0.5), vmin, vmax)
+        if value ~= current then onSlide(value) end
+    end
+
+    local key = id .. "s"
+    local goal = (current - vmin) / (vmax - vmin)
+    local shown = settings.lowPC and goal or lerp(hoverState[key] or goal, goal, math.min(1, frameDt * 16))
+    hoverState[key] = shown
+    local t = hoverT(id .. "h", hovered or active)
+
+    local ty, fill = y + 46, 492 * shown
+    fillRect(20, ty, 492, 10, pal.card2, 5)
+    if fill > 2 then
+        fillRect(20, ty, math.max(10, fill), 10, pal.violet, 5)
+        if fill > 20 then
+            gradientRect(25, ty, fill - 10, 10, pal.violet, pal.cyan)
+            fillRect(20 + fill - 10, ty, 10, 10, pal.cyan, 5)
+        end
+    end
+    local dl = getDL()
+    dl:AddCircleFilled(winPoint(20 + fill, ty + 5), 14 + t * 3, C(pal.cyan, 0.18 + 0.12 * t), 24)
+    dl:AddCircleFilled(winPoint(20 + fill, ty + 5), 9, C(pal.white), 20)
+
+    for i, v in ipairs(presets) do
+        if chip(id .. v, tostring(v), 20 + (i - 1) * 74, y + 70, 66, 28, current == v) then onPick(v) end
+    end
+end
+
+local function settingRow(id, y, title, tip)
+    drawText(20, y + 3, title, pal.text, fonts.bold)
+    helpIcon(id, 20 + textSize(title, fonts.bold) + 10, y + 3, tip)
+end
+
+local function pageSettings()
+    sliderCard(86, u8("Требуемый уровень"), "lvl", 2, 10, "Уровень: %d", { 3, 5, 7, 10 },
+        settings.needLVL,
+        function(v) settings.needLVL, ui.needLVL[0] = v, v markDirty() end,
+        function(v) settings.needLVL = v markDirty() end,
+        u8("До какого уровня улучшать каждую видеокарту. Карты с таким или более высоким уровнем пропускаются."))
+
+    sliderCard(204, u8("Количество видеокарт"), "cnt", 1, 100, "Карт: %d", { 1, 5, 10, 15, 25, 50, 100 },
+        settings.cardsNum,
+        function(v) settings.cardsNum, ui.cardsNum[0] = v, v markDirty() end,
+        function(v) settings.cardsNum = v markDirty() end,
+        u8("Сколько карт довести до целевого уровня за один запуск. Когда все они будут готовы, скрипт остановится."))
+
+    card(0, 322, CONTENT_W, 188)
+
+    settingRow("scan", 340, u8("Чтение уровней"),
+        u8("Перед запуском каждая карта на миг переносится в пустой слот, чтобы узнать её уровень. Без этого все карты считаются первого уровня. Нужен хотя бы один свободный слот."))
+    if toggle("scanLevels", 460, 340, settings.scanLevels) then
+        settings.scanLevels = not settings.scanLevels
+        markDirty()
+    end
+    gradientRect(20, 386, CONTENT_W - 40, 1, pal.card3, pal.card3)
+
+    settingRow("anim", 402, u8("Выкл анимации"),
+        u8("Режим для слабых ПК и телефонов: отключает все анимации и эффекты, меню работает без лишней нагрузки."))
+    if toggle("lowPC", 460, 402, settings.lowPC) then
+        settings.lowPC = not settings.lowPC
+        if settings.lowPC then ui.openT, ui.tabT, ui.tgStart = 1, 1, nil end
+        markDirty()
+    end
+    gradientRect(20, 448, CONTENT_W - 40, 1, pal.card3, pal.card3)
+
+    settingRow("stats", 460, u8("Статистика"),
+        u8("Счётчики карт, попыток, смазок и ошибок за текущую сессию. Кнопка обнуляет их."))
+    if chip("resetStats", withGlyph("ICON_FA_UNDO", u8("Сбросить")), 396, 460, 116, 28, false) then
+        resetStats()
+        notify("Статистика сброшена", "info", 3)
+    end
+end
+
+local function pageStats()
+    local labels = { u8("Улучшено"), u8("Попыток"), u8("Смазок"), u8("Ошибок") }
+    local values = { stats.cards, stats.attempts, stats.lube, stats.errors }
+    local colors = { pal.good, pal.violet, pal.warn, pal.bad }
+    local statIcons = { "ICON_FA_CHECK", "ICON_FA_SYNC_ALT", "ICON_FA_TINT", "ICON_FA_EXCLAMATION_TRIANGLE" }
+    for i = 1, 4 do
+        tile((i - 1) * 135, 86, 126, 76, labels[i], tostring(values[i]), colors[i], statIcons[i])
+    end
+
+    card(0, 174, CONTENT_W, 312)
+    drawText(20, 188, u8("История сессии"), pal.text, fonts.bold)
+    local avg = stats.cards > 0 and (stats.attempts / stats.cards) or 0
+    textRight(512, 190, u8(string.format("В среднем %.1f попыток на карту", avg)), pal.dim, fonts.main)
+
+    local rows = #stats.history
+    if rows == 0 then
+        textCenter(CONTENT_W / 2, 330, u8("Пока нет улучшенных карт"), pal.dim, fonts.main)
+        return
+    end
+
+    scrollArea("history", 10, 222, 512, 254, rows * 28, function(ox, oy, top, bottom)
+        for i = 1, rows do
+            local row = stats.history[rows - i + 1]
+            local y = oy + (i - 1) * 28
+            if y > top - 28 and y < bottom then
+                drawText(ox + 12, y + 4, "#" .. (rows - i + 1), pal.violet, fonts.bold)
+                drawText(ox + 64, y + 4, u8(string.format("Ур. %d -> %d", row.from, row.to)), pal.text, fonts.main)
+                drawText(ox + 224, y + 4, u8(string.format("Попыток: %d", row.tries)), pal.dim, fonts.main)
+                drawText(ox + 384, y + 4, u8(string.format("Смазок: %d", row.tries * LUBE_PER_TRY)), pal.good, fonts.main)
+            end
+        end
+    end)
+end
+
+local TOAST_W = 320
+local TOAST_COLOR = { success = pal.good, error = pal.bad, warn = pal.warn, info = pal.cyan }
+
+local TOAST_GLYPH = { success = "ICON_FA_CHECK", error = "ICON_FA_TIMES", warn = "ICON_FA_EXCLAMATION", info = "ICON_FA_INFO" }
+
+local function drawToastIcon(kind, cx, cy, color, a)
+    local dl = getDL()
+    dl:AddCircleFilled(winPoint(cx, cy), 15, C(color, 0.16 * a), 24)
+    dl:AddCircle(winPoint(cx, cy), 15, C(color, 0.55 * a), 24, 1.5)
+    if drawGlyph(TOAST_GLYPH[kind] or TOAST_GLYPH.info, cx, cy, color, fonts.bold, a) then return end
+    local c = C(color, a)
+    if kind == "success" then
+        dl:AddLine(winPoint(cx - 6, cy + 0.5), winPoint(cx - 1.5, cy + 5), c, 2.5)
+        dl:AddLine(winPoint(cx - 1.5, cy + 5), winPoint(cx + 6.5, cy - 5), c, 2.5)
+    elseif kind == "error" then
+        dl:AddLine(winPoint(cx - 5, cy - 5), winPoint(cx + 5, cy + 5), c, 2.5)
+        dl:AddLine(winPoint(cx + 5, cy - 5), winPoint(cx - 5, cy + 5), c, 2.5)
+    elseif kind == "warn" then
+        dl:AddLine(winPoint(cx, cy - 6), winPoint(cx, cy + 2), c, 2.5)
+        dl:AddCircleFilled(winPoint(cx, cy + 6), 1.8, c, 8)
+    else
+        dl:AddCircleFilled(winPoint(cx, cy - 6), 1.8, c, 8)
+        dl:AddLine(winPoint(cx, cy - 2), winPoint(cx, cy + 6), c, 2.5)
+    end
+end
+
+local function drawToasts()
+    local now = os.clock()
+    local x0, y = W - 20 - TOAST_W, 72
+    local i = 1
+    while i <= #toasts do
+        local t = toasts[i]
+        local age = now - t.t0
+        if age >= t.dur then
+            table.remove(toasts, i)
+        else
+            if not t.lines then
+                t.lines = wrapText(t.text, TOAST_W - 76, fonts.main, 3)
+                t.h = math.max(56, 24 + #t.lines * 20)
+            end
+            local tin  = math.min(1, age / 0.35)
+            local tout = math.min(1, (t.dur - age) / 0.35)
+            local ein  = settings.lowPC and 1 or ease(tin)
+            if settings.lowPC then tout = 1 end
+            local a    = math.min(ein, tout)
+            local x    = x0 + (1 - ein) * 70 + (1 - tout) * 30
+            local col  = TOAST_COLOR[t.kind] or pal.cyan
+
+            fillRect(x - 2, y - 2, TOAST_W + 4, t.h + 4, col, 16, 0.08 * a)
+            fillRect(x, y, TOAST_W, t.h, pal.card2, 14, 0.98 * a)
+            strokeRect(x, y, TOAST_W, t.h, col, 14, 0.5 * a)
+            fillRect(x, y + 12, 4, t.h - 24, col, 2, a)
+            drawToastIcon(t.kind, x + 36, y + t.h / 2 - 2, col, a)
+            for li, line in ipairs(t.lines) do
+                drawText(x + 62, y + 12 + (li - 1) * 20, line, pal.text, fonts.main, a)
+            end
+            fillRect(x + 14, y + t.h - 7, (TOAST_W - 28) * (1 - age / t.dur), 3, col, 2, 0.85 * a)
+
+            y = y + t.h + 8
+            i = i + 1
+        end
+    end
+end
+
+local function applyStyle()
+    local st = imgui.GetStyle()
+    st.WindowRounding    = 22 * S
+    st.ChildRounding     = 10 * S
+    st.FrameRounding     = 10 * S
+    st.GrabRounding      = 10 * S
+    st.ScrollbarRounding = 8 * S
+    st.WindowBorderSize  = 0
+    st.FrameBorderSize   = 0
+    st.GrabMinSize       = 20 * S
+    st.ScrollbarSize     = 8 * S
+    st.WindowPadding     = V2(0, 0)
+    st.FramePadding      = V2(12 * S, 8 * S)
+    st.ItemSpacing       = V2(8 * S, 6 * S)
+
+    local c = st.Colors
+    c[imgui.Col.WindowBg]             = pal.bg
+    c[imgui.Col.ChildBg]              = V4(0, 0, 0, 0)
+    c[imgui.Col.Border]               = pal.border
+    c[imgui.Col.Text]                 = pal.text
+    c[imgui.Col.TextDisabled]         = pal.dim
+    c[imgui.Col.FrameBg]              = pal.card2
+    c[imgui.Col.FrameBgHovered]       = pal.card3
+    c[imgui.Col.FrameBgActive]        = pal.card3
+    c[imgui.Col.SliderGrab]           = pal.violet
+    c[imgui.Col.SliderGrabActive]     = pal.cyan
+    c[imgui.Col.ScrollbarBg]          = V4(0, 0, 0, 0)
+    c[imgui.Col.ScrollbarGrab]        = pal.card3
+    c[imgui.Col.ScrollbarGrabHovered] = pal.violet
+    c[imgui.Col.ScrollbarGrabActive]  = pal.cyan
 end
 
 imgui.OnInitialize(function()
-    local io = imgui.GetIO()
-    io.IniFilename = nil
-    styleReady = true
-    setStyle()
-    pcall(function() io.FontGlobalScale = zoom end)
-    local path = getWorkingDirectory() .. '/lib/mimgui/trebucbd.ttf'
-    if not doesFileExist(path) then path = '/system/fonts/Roboto-Regular.ttf' end
-    local config = imgui.ImFontConfig()
-    pcall(function() config.OversampleH, config.OversampleV = 1, 1 end)
-    local ranges = io.Fonts:GetGlyphRangesCyrillic()
-    fMain = io.Fonts:AddFontFromFileTTF(path, d(14), config, ranges)
-    fBig = io.Fonts:AddFontFromFileTTF(path, d(19), config, ranges)
-    fSmall = io.Fonts:AddFontFromFileTTF(path, d(11.5), config, ranges)
-    io.FontDefault = fMain
+    imgui.GetIO().IniFilename = nil
+
+    
+    local sw, sh = getScreenResolution()
+    local fit = math.min(sw * 0.92 / W, sh * 0.88 / H)
+    S = MOBILE and clamp(fit, 0.6, 2.2) or clamp(fit, 0.6, 1.0)
+    S = math.floor(S * 20 + 0.5) / 20
+
+    local atlas  = imgui.GetIO().Fonts
+    local ranges = atlas:GetGlyphRangesCyrillic()
+
+    local dirs, regular, bold
+    if MOBILE then
+        local wd = getWorkingDirectory()
+        dirs = { "/system/fonts/", "/system/font/", "/system/fonts/Roboto/", wd .. "/resource/fonts/", wd .. "/resource/", wd .. "/lib/" }
+        regular = { "Roboto-Regular.ttf", "Roboto[wdth,wght].ttf", "NotoSans-Regular.ttf", "DroidSans.ttf", "SamsungOneUI-400.ttf", "arial.ttf", "segoeui.ttf" }
+        bold    = { "Roboto-Bold.ttf", "Roboto[wdth,wght].ttf", "NotoSans-Bold.ttf", "DroidSans-Bold.ttf", "SamsungOneUI-700.ttf", "arialbd.ttf", "segoeuib.ttf" }
+    else
+        dirs = { (os.getenv("WINDIR") or "C:\\Windows") .. "\\Fonts\\" }
+        regular = { "segoeui.ttf", "tahoma.ttf", "arial.ttf" }
+        bold    = { "segoeuib.ttf", "tahomabd.ttf", "arialbd.ttf" }
+    end
+
+    local function load(files, size)
+        size = size * S
+        for _, dir in ipairs(dirs) do
+            for _, file in ipairs(files) do
+                if doesFileExist(dir .. file) then
+                    local ok, f = pcall(function() return atlas:AddFontFromFileTTF(dir .. file, size, nil, ranges) end)
+                    if ok and f then return f end
+                end
+            end
+        end
+        
+        local ok, f = pcall(function()
+            local cfg = imgui.ImFontConfig()
+            cfg.SizePixels = size
+            return atlas:AddFontDefault(cfg)
+        end)
+        if ok and f then return f end
+        return atlas:AddFontDefault()
+    end
+
+    local iconRanges
+    local iconFiles = {
+        "fa-solid-900.ttf", "fonts/fa-solid-900.ttf", "fa-solid-900.otf", "fontawesome-webfont.ttf",
+    }
+
+    local function mergeIcons(size)
+        size = size * S
+        local config = imgui.ImFontConfig()
+        config.MergeMode  = true
+        config.PixelSnapH = true
+        iconRanges = iconRanges or imgui.new.ImWchar[3](0xf000, 0xf8ff, 0)
+
+        if fa then
+            local ok = pcall(function()
+                local data = fa.get_font_data_base85("solid")
+                atlas:AddFontFromMemoryCompressedBase85TTF(data, size, config, iconRanges)
+            end)
+            if ok then return true end
+        end
+
+        local base = getWorkingDirectory() .. "/resource/"
+        for _, file in ipairs(iconFiles) do
+            if doesFileExist(base .. file) then
+                local ok = pcall(function() atlas:AddFontFromFileTTF(base .. file, size, config, iconRanges) end)
+                if ok then return true end
+            end
+        end
+        return false
+    end
+
+    fonts.main = load(regular, 16)
+    local ok1 = mergeIcons(15)
+    fonts.bold = load(bold, 17)
+    local ok2 = mergeIcons(16)
+    fonts.big  = load(bold, 22)
+    local ok3 = mergeIcons(20)
+    fonts.huge = load(bold, 32)
+    iconsReady = ok1 and ok2 and ok3
+
+    applyStyle()
 end)
 
-local glyphs = {}
-for c = 32, 126 do glyphs[#glyphs + 1] = string.char(c) end
-for c = 0x410, 0x44F do glyphs[#glyphs + 1] = string.char(0xC0 + floor(c / 64), 0x80 + c % 64) end
-glyphs[#glyphs + 1] = '\208\129\209\145'
-glyphs = table.concat(glyphs)
+local WINDOW_FLAGS = imgui.WindowFlags.NoResize + imgui.WindowFlags.NoTitleBar
+    + imgui.WindowFlags.NoScrollbar + imgui.WindowFlags.NoScrollWithMouse
+    + imgui.WindowFlags.NoCollapse + imgui.WindowFlags.NoMove
 
-local fontsReady, refreshLeft, shownTab = false, 0, nil
-local function prepareFonts()
-    if not fontsReady then
-        fontsReady = true
-        for _, f in ipairs({ fMain, fBig, fSmall }) do
-            imgui.PushFont(f)
-            imgui.CalcTextSize(glyphs)
-            imgui.PopFont()
-        end
-        refreshLeft = 3
+local function pushAlpha(value)
+    if imgui.PushStyleVarFloat then
+        imgui.PushStyleVarFloat(imgui.StyleVar.Alpha, value)
+        return true
     end
-    if tab ~= shownTab then
-        shownTab = tab
-        refreshLeft = 3
-    end
+    return false
 end
 
-local function refreshFonts()
-    if refreshLeft == 0 then return end
-    refreshLeft = refreshLeft - 1
-    if refreshLeft == 0 then pcall(imgui.InvalidateFontsTexture) end
-end
-
-local open = new.bool(true)
-
-local function drawWindow()
+imgui.OnFrame(function() return ui.main[0] or ui.openT > 0.002 end, function()
     local now = os.clock()
-    frameDt = min(0.05, max(0.001, now - lastFrame))
-    lastFrame = now
-    fadeTo = shown[0] and 1 or 0
-    fade = fade + (fadeTo - fade) * min(1, frameDt * (shown[0] and 14 or 18))
-    if fadeTo == 0 and fade < 0.015 then fade = 0 end
-    if fadeTo == 1 and fade > 0.995 then fade = 1 end
-    if fade == 0 and not shown[0] then return end
+    frameDt = now - (ui.lastT or now)
+    if frameDt > 0.1 or frameDt < 0 then frameDt = 0.016 end
+    ui.lastT = now
 
-    if imgui.IsMouseClicked(0) then dragged = 0 end
-    prepareFonts()
-
-    icons.budget = 2
-    local sw, sh = getScreenResolution()
-    local w, h = min(sw - d(8), d(920)), min(sh - d(8), d(470))
-    imgui.SetNextWindowPos(V2(sw / 2, sh / 2 + (1 - fade) * d(14)), imgui.Cond.Always, V2(0.5, 0.5))
-    imgui.SetNextWindowSize(V2(w, h), imgui.Cond.Always)
-    open[0] = true
-    imgui.PushStyleVarFloat(imgui.StyleVar.Alpha, max(fade, 0.02))
-    imgui.PushStyleVarVec2(imgui.StyleVar.WindowPadding, V2(0, 0))
-    local visible = imgui.Begin('##autobuypawn', open, WF.NoTitleBar + WF.NoResize + WF.NoCollapse + WF.NoMove + NO_SCROLL)
-    imgui.PopStyleVar()
-
-    if visible then
-        drawHeader(w)
-        local pad = d(10)
-        local cw, ch = w - pad * 2, h - HEAD - d(6) - pad
-        imgui.SetCursorPos(V2(pad, HEAD + d(6)))
-        imgui.PushStyleColor(imgui.Col.ChildBg, clear)
-        imgui.PushStyleVarVec2(imgui.StyleVar.WindowPadding, V2(0, 0))
-        imgui.BeginChild('##content', V2(cw, ch), false, NO_SCROLL)
-        imgui.PopStyleVar()
-        imgui.PopStyleColor()
-        if tab == 1 then
-            tabMain(cw, ch)
-        elseif tab == 2 then
-            tabInfo()
-        else
-            tabSettings()
-        end
-        imgui.EndChild()
+    local wasClosed = ui.openT < 0.05
+    local goal = ui.main[0] and 1 or 0
+    if settings.lowPC then
+        ui.openT = goal
+    else
+        ui.openT = ui.openT + (goal - ui.openT) * math.min(1, frameDt * 12)
     end
+    if math.abs(goal - ui.openT) < 0.004 then ui.openT = goal end
+    if ui.openT <= 0 then return end
+    if wasClosed and ui.main[0] then ui.tabT = 0 end
+
+    local menuA = ease(ui.openT)
+    uiAlpha = menuA
+    ui.tgHover = 0
+    ui.help = nil
+
+    local sw, sh = getScreenResolution()
+    imgui.SetNextWindowPos(V2(sw / 2, sh / 2 + (1 - menuA) * 30 * S), imgui.Cond.Always, V2(0.5, 0.5))
+    imgui.SetNextWindowSize(V2(W * S, H * S), imgui.Cond.Always)
+
+    local pushed = pushAlpha(menuA)
+    imgui.Begin("##auc_main", nil, WINDOW_FLAGS)
+
+    bx, by = 0, 0
+    drawBackground()
+    drawSidebar()
+
+    bx = CONTENT_X
+    if drawTelegramButton(CONTENT_W - 94, 22) and not ui.tgStart then
+        if settings.lowPC then
+            pending = "link"
+        else
+            ui.tgStart, ui.tgOpened = os.clock(), false
+        end
+    end
+    if drawCloseButton(CONTENT_W - 50, 22) then ui.main[0] = false end
+
+    ui.tabT = settings.lowPC and 1 or math.min(1, ui.tabT + frameDt * 3.4)
+    local pageE = ease(ui.tabT)
+    bx = CONTENT_X + (1 - pageE) * 40
+    uiAlpha = menuA * pageE
+    local pagePushed = pushAlpha(menuA * pageE)
+
+    drawHeader()
+    if ui.tab == 1 then pageMain()
+    elseif ui.tab == 2 then pageInventory()
+    elseif ui.tab == 3 then pageSettings()
+    else pageStats() end
+
+    if pagePushed then imgui.PopStyleVar() end
+
+    bx, uiAlpha = 0, menuA
+    drawToasts()
+    drawTgTooltip()
+    drawHelpTooltip()
+    drawTgAnimation(menuA)
 
     imgui.End()
-    imgui.PopStyleVar()
-    refreshFonts()
-end
+    if pushed then imgui.PopStyleVar() end
+end)
 
-imgui.OnFrame(function() return shown[0] or fade > 0 end, drawWindow)
-
-function main()
-    while not isSampAvailable() do wait(100) end
-    load()
-    sampRegisterChatCommand('skup', function()
-        shown[0] = not shown[0]
-        if not shown[0] then editing = nil end
-    end)
-    msg('Скрипт загружен. Меню: /skup | by Edward')
-    lua_thread.create(iconWorker)
-    while true do
-        wait(100)
-        if st.err then
-            msg(st.err)
-            st.err = nil
-        end
-        if st.mode == 'await' then
-            if st.ready and os.clock() - st.ready > 0.4 then
-                startWork()
-            elseif os.clock() - st.waitFrom > 60 then
-                stop('Ломбард не выбран за 60 секунд, операция отменена')
-            end
-        elseif st.mode ~= 'idle' and os.clock() - st.last > 10 then
-            stop('Сервер не ответил, операция остановлена')
-        end
-        if dirty and os.clock() - lastSave > 1.5 then save() end
+local function runPending()
+    local action = pending
+    pending = nil
+    if action == "start" then
+        startScript()
+    elseif action == "stop" then
+        requestStop()
+    elseif action == "scan" then
+        scanInventory()
+    elseif action == "clear" then
+        clearInventoryCache()
+        notify("Данные об инвентаре очищены. Нажмите «Обновить»", "success")
+    elseif action == "link" then
+        openLink()
     end
 end
 
-addEventHandler('onScriptTerminate', function(scr)
-    if scr == script.this and dirty then save() end
-end)
+local function toggleMenu()
+    if ui.main[0] then
+        ui.main[0] = false
+        return
+    end
+    if not isSampAvailable() then return end
+    if nearTable() then
+        ui.main[0] = true
+    else
+        sampAddChatMessage(cp("{FF0000}[Auto Upgrade Cards] {FFFFFF}Встаньте у стола в подвале и введите {FF0000}/upg"), -1)
+    end
+end
+
+
+
+
+
+do
+    local function reg(event, fn)
+        local ok = pcall(function()
+            local R = require("RakLua")
+            R.registerHandler(RakLuaEvents[event], fn)
+        end)
+        if ok then return "RakLua" end
+        local name = ({ OUTGOING_PACKET = "onSendPacket", INCOMING_PACKET = "onReceivePacket", OUTGOING_RPC = "onSendRpc" })[event]
+        if name and pcall(addEventHandler, name, fn) then return "addEventHandler" end
+        return nil
+    end
+    reg("INCOMING_PACKET", function(id, bs) pcall(HK.hookReceivePacket, id, bs) end)
+    reg("OUTGOING_PACKET", function(id, bs) pcall(HK.hookSendPacket, id, bs) end)
+end
+
+function main()
+    if not MOBILE then
+        if isSampLoaded and not isSampLoaded() then return end
+        if isSampfuncsLoaded and not isSampfuncsLoaded() then return end
+    end
+    while not isSampAvailable() do wait(100) end
+
+    loadConfig()
+    local line = "{FF0000}======================================"
+    sampAddChatMessage(cp(line), -1)
+    sampAddChatMessage(cp("{FF0000}| {FFFFFF}Auto Upgrade Cards  v" .. VERSION .. " {FF0000}|"), -1)
+    sampAddChatMessage(cp("{FF0000}| {FFFFFF}Автор: By {FF0000}Stalin {FF0000}|"), -1)
+    sampAddChatMessage(cp(line), -1)
+    sampAddChatMessage(cp("{FF0000}| {FFFFFF}Активация: {FF0000}/upg {FFFFFF}у стола"), -1)
+    sampAddChatMessage(cp(line), -1)
+
+    sampRegisterChatCommand("upg", toggleMenu)
+
+    lua_thread.create(function()
+        while true do
+            wait(50)
+            if pending then
+                if not pcall(runPending) then
+                    pending = nil
+                    notify("Внутренняя ошибка, попробуйте ещё раз", "error")
+                end
+            end
+        end
+    end)
+
+    lua_thread.create(function()
+        while true do
+            wait(400)
+            if state.running then
+                ui.dots = ui.dots % 3 + 1
+                state.sessionTime = os.clock() - state.sessionStart
+            end
+            if dirtyAt and os.clock() - dirtyAt > 1 then
+                dirtyAt = nil
+                saveConfig()
+            end
+        end
+    end)
+
+    while true do
+        wait(250)
+        if ui.main[0] and not state.running and not ui.scanning and not nearTable() then
+            ui.main[0] = false
+        end
+    end
+end
+
+function onWindowMessage(msg, wparam)
+    if MOBILE then return end
+    if (msg == 256 or msg == 257) and wparam == 0x1B and ui.main[0]
+            and not isGamePaused() and not sampIsChatInputActive()
+            and not (isSampfuncsConsoleActive and isSampfuncsConsoleActive()) and not sampIsDialogActive() then
+        consumeWindowMessage(true, false)
+        if msg == 257 then ui.main[0] = false end
+    end
+end
+
+function onScriptTerminate(script)
+    if script == thisScript() then
+        saveConfig()
+        pcall(sampUnregisterChatCommand, "upg")
+    end
+end
