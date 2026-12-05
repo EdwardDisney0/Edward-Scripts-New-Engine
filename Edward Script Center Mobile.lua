@@ -1,6 +1,6 @@
 script_name("Edward Script Center Mobile")
 script_author("EdwardDisney0")
-script_version("3.0")
+script_version("4.0")
 
 require "lib.moonloader"
 local imgui = require("mimgui")
@@ -327,7 +327,7 @@ end
 encoding.default = 'CP1251'
 u8 = encoding.UTF8
 
-CURRENT_VERSION = "3.0"
+CURRENT_VERSION = "4.0"
 
 local GITHUB = {
     repo          = "EdwardDisney0/Edward-Scripts-New-Engine",
@@ -352,8 +352,6 @@ local function ensureConfigDir()
     if not doesDirectoryExist(CONFIG_DIR) then createDirectory(CONFIG_DIR) end
 end
 
-local dlstatus_ok, dlstatus = pcall(function() return require('moonloader').download_status end)
-dlstatus_ok = dlstatus_ok and dlstatus ~= nil and type(downloadUrlToFile) == "function"
 
 do
     local okg, gd = pcall(function() return getGameDirectory() end)
@@ -367,116 +365,366 @@ function openUrl(url)
     pcall(function() sampAddChatMessage("{FF0000}|{FFFFFF} Ссылка скопирована в буфер: {C0C0C0}" .. url, 0xFFFFFF) end)
 end
 
-local http_tmp_counter = 0
-
-local function cleanBody(s)
-    s = tostring(s or "")
-    if s:sub(1, 3) == "\239\187\191" then s = s:sub(4) end
-    return s
-end
-
-local function isBadBody(s)
-    return s == "" or s:match("^%s*404: Not Found") ~= nil or s:match("^%s*400: Bad Request") ~= nil
-end
-
-local function httpViaRequests(url, on_success, on_error)
-    local ok_e, effil = pcall(require, "effil")
-    if ok_e and effil then
-        local ok_t, handle = pcall(function()
-            local runner = effil.thread(function(u)
-                local okr, req = pcall(require, "requests")
-                if not okr then return 0, "requests" end
-                local ok2, resp = pcall(req.get, u)
-                if ok2 and resp then return resp.status_code, resp.text end
-                return 0, tostring(resp)
-            end)
-            return runner(url)
+local ReloadLifecycle=(function()
+local M={}
+function M.new(imgui)
+    local frames,initializers={},{}
+    local rawFrame,rawInit=imgui.OnFrame,imgui.OnInitialize
+    local wrappedFrame,wrappedInit
+    local L={closing=false,active=0,released=false}
+    local config
+    local function invoke(fn,...)
+        if not fn then return end
+        L.active=L.active+1
+        local function pack(...)return {n=select('#',...),...}end
+        local result=pack(pcall(fn,...))
+        L.active=L.active-1
+        if not result[1]then error(result[2],0)end
+        return unpack(result,2,result.n)
+    end
+    imgui.OnFrame=function(a,b,c)
+        local cond,before,draw
+        if c~=nil then cond,before,draw=a,b,c elseif b~=nil then cond,draw=a,b else draw=a end
+        local sub=rawFrame(function(...)
+            if L.closing then return false end
+            if type(cond)=='function'then return invoke(cond,...)end
+            if cond==nil then return true end
+            return cond
+        end,function(...)
+            if not L.closing then return invoke(before,...)end
+        end,function(...)
+            if not L.closing then return invoke(draw,...)end
         end)
-        if ok_t and handle then
-            local waited = 0
-            while true do
-                local okst, st = pcall(function() return handle:status() end)
-                if not okst or st == "failed" or st == "canceled" then
-                    on_error("Нет соединения")
-                    return
-                elseif st == "completed" then
-                    local okg, code, body = pcall(function() return handle:get() end)
-                    body = cleanBody(body)
-                    if okg and code == 200 and not isBadBody(body) then
-                        on_success({ status_code = 200, text = body, content = body })
-                    else
-                        on_error(okg and ("Код: " .. tostring(code)) or "Нет соединения")
-                    end
-                    return
-                end
-                wait(50)
-                waited = waited + 50
-                if waited > 20000 then
-                    pcall(function() handle:cancel() end)
-                    on_error("Таймаут соединения")
-                    return
+        frames[#frames+1]=sub
+        return sub
+    end
+    wrappedFrame=imgui.OnFrame
+    imgui.OnInitialize=function(fn)
+        local sub=rawInit(function(...)if not L.closing then return invoke(fn,...)end end)
+        initializers[#initializers+1]=sub;return sub
+    end
+    wrappedInit=imgui.OnInitialize
+    function L.keepAlive(fn)
+        local sub=rawFrame(fn,function()end)
+        frames[#frames+1]=sub;return sub
+    end
+    function L.configure(opts)config=opts end
+    function L.release()
+        if L.released then return end
+        L.released=true
+        for _,list in ipairs({frames,initializers})do
+            for _,sub in ipairs(list)do
+                if sub then
+                    sub._reloadWasActive=sub.active~=false
+                    if type(sub.Unsubscribe)=='function'then sub:Unsubscribe()else sub.active=false end
                 end
             end
         end
+        if imgui.OnFrame==wrappedFrame then imgui.OnFrame=rawFrame end
+        if imgui.OnInitialize==wrappedInit then imgui.OnInitialize=rawInit end
+        imgui.ShowCursor=nil;imgui.LockPlayer=nil;imgui.Process=false
+         
     end
-
-    local okq, requests = pcall(require, "requests")
-    if not okq or not requests then on_error("Нет соединения"); return end
-    local ok, response = pcall(requests.get, url)
-    if ok and response and response.status_code == 200 then
-        local body = cleanBody(response.text or response.content)
-        if isBadBody(body) then on_error("Пустой ответ"); return end
-        on_success({ status_code = 200, text = body, content = body })
-    else
-        on_error(ok and ("Код: " .. tostring(response and response.status_code)) or "Нет соединения")
+    local function restore(reason)
+        if L.released then
+            for _,list in ipairs({frames,initializers})do for _,sub in ipairs(list)do if sub then sub.active=sub._reloadWasActive end end end
+        end
+        L.released=false;L.closing=false;L.pending=nil
+        imgui.OnFrame=wrappedFrame;imgui.OnInitialize=wrappedInit
+        if config.network.resume then config.network.resume()end
+         
+        config.fail(reason)
     end
+    function L.request()
+        if L.closing then return end
+        assert(config,'Reload lifecycle not configured')
+        L.closing=true
+         
+        L.pending={stage='queued',deadline=config.network.now()+20000}
+    end
+    local function advance()
+        local p=L.pending
+        if not p then return end
+        local now=config.network.now()
+        if p.stage=='queued'then
+             
+            config.close()
+             
+            config.network.beginClose()
+             
+            p.stage='draining'
+        elseif p.stage=='draining'then
+            if L.active==0 and config.network.idle()then
+                 ;p.stage='quiescent';p.after=now+150
+            elseif now>=p.deadline then restore('Сетевые операции ещё выполняются. Повторите обновление')end
+        elseif p.stage=='quiescent'then
+            if now>=p.after and L.active==0 then L.release();p.stage='released';p.ticks=2 end
+        elseif p.stage=='released'then
+            p.ticks=p.ticks-1
+            if p.ticks>0 then return end
+             
+            local ok,why=pcall(function()return thisScript():reload()end)
+             
+            if not ok or why==false then restore(tostring(why));return end
+            p.stage='watchdog';p.after=now+2000
+        elseif p.stage=='watchdog'and now>=p.after then
+            restore('Загрузчик не завершил перезагрузку. Интерфейс восстановлен')
+        end
+    end
+    function L.step()
+        if not L.pending then return end
+        local ok,why=pcall(advance)
+        if not ok then restore(tostring(why))end
+    end
+    return L
 end
+return M
 
-local function httpGetAsync(url, on_success, on_error)
-    if not dlstatus_ok then
-        return httpViaRequests(url, on_success, on_error)
+end)().new(imgui)
+local FastIO=(function()
+local M={}
+local function read(path)
+    local f=io.open(path,'rb')
+    if not f then return nil end
+    local data=f:read('*a');f:close();return data
+end
+function M.validName(name)
+    return type(name)=='string' and name~='' and name~='.' and name~='..'
+        and not name:find('[/\\%z\r\n]')
+end
+function M.validate(path,data)
+    if type(data)~='string' or data=='' then return nil,'Empty download' end
+    local first=data:sub(1,512):lower()
+    if first:match('^%s*<!doctype%s+html') or first:match('^%s*<html')
+        or first:match('^%s*404: not found') or first:match('^%s*400: bad request') then
+        return nil,'Server returned an error page'
     end
+    if path:lower():match('%.lua[c]?$') then
+        local fn,err=(loadstring or load)(data,'@'..path)
+        if not fn then return nil,'Invalid Lua: '..tostring(err) end
+    end
+    return true
+end
+function M.install(path,data)
+    local ok,err=M.validate(path,data)
+    if not ok then return nil,err end
+    local temp=path..'.edward-new'
+    local backup=path..'.edward-backup'
+    local f,why=io.open(temp,'wb')
+    if not f then return nil,why end
+    local written,writeError=f:write(data)
+    local closed,closeError=f:close()
+    if not written or not closed or read(temp)~=data then
+        os.remove(temp);return nil,writeError or closeError or 'Incomplete write'
+    end
+    local renamed,renameError=os.rename(temp,path)
+    if renamed then return true end
+    local old=io.open(path,'rb')
+    if not old then os.remove(temp);return nil,renameError end
+    old:close()
+    os.remove(backup)
+    if not os.rename(path,backup)then os.remove(temp);return nil,'Cannot preserve installed file' end
+    local committed,commitError=os.rename(temp,path)
+    if not committed then
+        local restored=os.rename(backup,path)
+        os.remove(temp)
+        return nil,restored and commitError or ('Restore required: '..backup)
+    end
+    os.remove(backup)
+    return true
+end
+function M.decodeBase64(input)
+    if type(input)~='string' then return nil end
+    input=input:gsub('%s','')
+    if #input%4~=0 or not input:match('^[%w+/]*=?=?$')then return nil end
+    local alphabet='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
+    local map={};for i=1,#alphabet do map[alphabet:byte(i)]=i-1 end
+    local parts,block={},{}
+    for i=1,#input,4 do
+        local a,b,c,d=input:byte(i,i+3)
+        if not map[a]or not map[b]then return nil end
+        local x,y=map[c],map[d]
+        if (not x and c~=61)or(not y and d~=61)or(c==61 and d~=61)then return nil end
+        local n=map[a]*262144+map[b]*4096+(x or 0)*64+(y or 0)
+        local out=string.char(math.floor(n/65536)%256)
+        if c~=61 then out=out..string.char(math.floor(n/256)%256)end
+        if d~=61 then out=out..string.char(n%256)end
+        block[#block+1]=out
+        if #block>=8192 then
+            parts[#parts+1]=table.concat(block);block={}
+            local thread,isMain=coroutine.running()
+            if type(wait)=='function'and thread and not isMain then wait(0)end
+        end
+    end
+    parts[#parts+1]=table.concat(block)
+    return table.concat(parts)
+end
+function M.new(dir,json,clockFn,onMain)
+    local jobs,sequence={},0
+    local apiBackoff=0
+    local launchQueue={}
+    local live,closing={},false
+    local session=tostring({}):gsub('[^%w]','')
+    local wallTime
+    local loaded,socket=pcall(require,'socket')
+    if loaded and type(socket.gettime)=='function'then wallTime=socket.gettime end
+    local function clock()
+        if clockFn then return clockFn()end
+        if wallTime then return wallTime()*1000 end
+        return type(getGameTimer)=='function' and getGameTimer() or os.time()*1000
+    end
+    local function apiUrl(url)
+        local owner,repo,ref,path=url:match('^https://raw%.githubusercontent%.com/([^/]+)/([^/]+)/([^/]+)/([^?]+)')
+        if owner~='EdwardDisney0' or repo~='Edward-Scripts-New-Engine' then return nil end
+        return 'https://api.github.com/repos/'..owner..'/'..repo..'/contents/'..path..'?ref='..ref
+    end
+    local function decodeApi(body)
+        if not json or type(json.decode)~='function' then return nil,'API decoder unavailable' end
+        local ok,value=pcall(json.decode,body)
+        if not ok or type(value)~='table' then return nil,'Invalid GitHub API response' end
+        if value.message then
+            local message=tostring(value.message):lower()
+            if message:find('rate limit',1,true)or message:find('forbidden',1,true)then apiBackoff=clock()+600000 end
+            return nil,tostring(value.message)
+        end
+        if value.type~='file' or value.encoding~='base64' then return nil,'Unsupported GitHub API response' end
+        local content=M.decodeBase64(value.content)
+        if not content or #content~=tonumber(value.size)then return nil,'Incomplete GitHub API content' end
+        return content
+    end
+    local function transport(url)
+        if not url:match('^https://')then return nil,'HTTPS required' end
+        if type(downloadUrlToFile)~='function'then return nil,'Native downloader unavailable' end
+        local started=clock()
+        local attempts={}
+        local secondUrl=apiBackoff<=started and json and apiUrl(url)or nil
+        local label=url:match('/([^/?]+)[^/]*$')or 'request'
+        local function begin(address,route)
+            sequence=sequence+1
+            local a={route=route,start=clock(),progress=clock(),size=-1,nextSizePoll=0}
+            a.path=dir..'/_download_'..session..'_'..sequence..'.tmp'
+            attempts[#attempts+1]=a
+            local function launch()
+            if a.abandoned then return end
+            a.launched=true;a.start=clock();a.progress=a.start
+            live[a]=true
 
+            local ok,result=pcall(downloadUrlToFile,address,a.path,function(id,status,current,total)
+                if status==58 or status==-1 then live[a]=nil end
+                if status==5 then
+                    a.progress=clock()
+                    if tonumber(current)and current>0 and not a.first then a.first=clock()end
+                end
+                if status==-1 then a.error='Native download failed (status=-1)';a.done=true;a.finished=clock()end
+                if status==6 or status==58 then
+                    a.done=true;a.finished=clock()
+                    if a.abandoned then os.remove(a.path)end
+                end
+            end)
+
+            if not ok or result==false or(type(result)=='number'and result<0)then live[a]=nil;a.error='Cannot start download';a.done=true end
+            end
+            if onMain then launchQueue[#launchQueue+1]=launch else launch()end
+            return a
+        end
+        local function dispose()
+            for _,a in ipairs(attempts)do
+                a.abandoned=true
+                if a.done then os.remove(a.path)end
+            end
+        end
+        begin(url,'raw')
+        local lastError
+        while true do
+            local now=clock()
+            local active=0
+            for _,a in ipairs(attempts)do
+                if not a.checked then
+                    if a.done then
+                        a.checked=true
+                        local body=not a.error and read(a.path)or nil
+                        os.remove(a.path)
+                        local why=a.error
+                        if body and a.route=='api'then body,why=decodeApi(body)end
+                        if body then
+                            local valid,err=M.validate(label,body)
+                            if valid and label:match('%.json$')and json then
+                                local decoded,value=pcall(json.decode,body)
+                                if not decoded or type(value)~='table'then valid=false;err='Invalid JSON response'end
+                            end
+                            if not valid then body=nil;why=err end
+                        end
+                        if body then
+                             
+                            dispose()
+                            return {status_code=200,text=body,content=body}
+                        end
+                        lastError=why or 'Empty download'
+                         
+                    else
+                        if now>=a.nextSizePoll then
+                            a.nextSizePoll=now+250
+                            local f=io.open(a.path,'rb')
+                            if f then
+                                local size=f:seek('end');f:close()
+                                if size and size>a.size then
+                                    a.size=size;a.progress=now
+                                    if size>0 and not a.first then a.first=now end
+                                end
+                            end
+                        end
+                        if now-a.progress>=8000 or now-started>=90000 then
+                            a.abandoned=true;a.checked=true;lastError='Download timed out'
+                             
+                        else active=active+1 end
+                    end
+                end
+            end
+            if #attempts==1 and secondUrl and(now-started>=700 or active==0)then
+                begin(secondUrl,'api');active=active+1
+            elseif active==0 then
+                dispose();return nil,lastError or 'Download failed'
+            end
+            wait(20)
+        end
+    end
+    local C={}
+    function C.get(url,onSuccess,onError)
+        if closing then return onError('Script Center is restarting')end
+        local job=jobs[url]
+        if job then
+            while not job.done do wait(20)end
+        else
+            job={};jobs[url]=job
+            local ok,result,why=pcall(transport,url)
+            job.result=ok and result or nil
+            job.error=ok and why or tostring(result)
+            job.done=true;jobs[url]=nil
+        end
+        if job.result then return onSuccess(job.result)end
+        return onError(job.error or 'Download failed')
+    end
+    function C.pending()
+        local count=0;for _ in pairs(jobs)do count=count+1 end;return count
+    end
+    function C.pump()
+        local queue=launchQueue;launchQueue={}
+        for _,launch in ipairs(queue)do launch()end
+    end
+    function C.now()return clock()end
+    function C.beginClose()closing=true end
+    function C.resume()closing=false end
+    function C.idle()return C.pending()==0 and #launchQueue==0 and next(live)==nil end
+    return C
+end
+return M
+
+end)()
+local FastHTTP=FastIO.new(CONFIG_DIR,json,nil,true)
+ReloadLifecycle.keepAlive(function()FastHTTP.pump();return false end)
+local function httpGetAsync(url,success,failure)
     ensureConfigDir()
-    http_tmp_counter = http_tmp_counter + 1
-    local tmp_path = CONFIG_DIR .. "/_http_" .. tostring(os.clock()):gsub("[^%d]", "") .. "_" .. http_tmp_counter .. ".tmp"
-    if doesFileExist(tmp_path) then os.remove(tmp_path) end
-
-    local data_received = false
-    local finished = false
-
-    local okd = pcall(downloadUrlToFile, url, tmp_path, function(id, status, p1, p2)
-        if status == dlstatus.STATUS_ENDDOWNLOADDATA then
-            data_received = true
-        elseif status == dlstatus.STATUSEX_ENDDOWNLOAD then
-            finished = true
-        end
-    end)
-
-    local content = ""
-    if okd then
-        local waited = 0
-        while not finished and not data_received do
-            wait(50)
-            waited = waited + 50
-
-            if waited > 25000 then break end
-        end
-        wait(30)
-        local complete = finished or data_received
-        if doesFileExist(tmp_path) then
-            local f = io.open(tmp_path, "rb")
-            if f then local raw = f:read("*a"); f:close(); content = complete and cleanBody(raw) or "" end
-            os.remove(tmp_path)
-        end
-    end
-
-    if not isBadBody(content) then
-        on_success({ status_code = 200, text = content, content = content })
-        return
-    end
-
-    httpViaRequests(url, on_success, on_error)
+    return FastHTTP.get(url,success,failure)
 end
 
 local INSTALL_PATHS = {
@@ -879,7 +1127,7 @@ local function verNum(v)
     return (tonumber(a) or 0) * 1000000 + (tonumber(b) or 0) * 1000 + (tonumber(c) or 0)
 end
 
-local function trimVer(v) return (tostring(v or ""):gsub("%s+", "")) end
+local function trimVer(v) return (tostring(v or ""):gsub("%s+", ""):gsub("^[vV]", "")) end
 
 local function isTrue(v)
     return v == true or v == 1 or v == "true" or v == "1" or v == "True" or v == "TRUE"
@@ -958,13 +1206,13 @@ function checkScriptCenterUpdate(quiet)
             if data and data.version then
                 local latest  = trimVer(data.version)
                 local current = trimVer(CURRENT_VERSION)
-                if verNum(latest) > verNum(current) then
+                if latest ~= "" and latest ~= current then
                     local cached = loadNotificationCache()
                     if cached.pass and cached.pass:find("VERSION_CHECK_") then saveNotificationCache("", "") end
                     notify("{FF0000}|{FFFFFF} {00FF00}Доступна новая версия: {C0C0C0}v" .. latest .. " {FFFFFF}(у вас v" .. current .. ")")
-                    if settings.auto_update and (not quiet or not su.recentlyTried(latest)) then
+                    if settings.auto_update then
                         su.set("found", 0.05, latest)
-                        wait(1300)
+                        while loading or FastHTTP.pending()>0 do wait(50)end
                         downloadScriptCenterUpdate(latest)
                     elseif su.dismissed ~= latest then
                         su.set("ask", 0, latest)
@@ -1034,13 +1282,17 @@ function checkForNotification(no_wait)
     )
 end
 
+local catalog_loading=false
 function loadScriptsListNow(quiet, force)
     if not connected_to_server or not check_delay_passed then return end
     if not settings.auto_list_update and not force then
         if not quiet then notify("{FF0000}|{FFFFFF} {C0C0C0}Загрузка списка при запуске отключена в настройках") end
         return
     end
-    loading=true
+    if catalog_loading then return end
+    catalog_loading=true
+    local owns_loading=not loading and #scripts_list==0
+    if owns_loading then loading=true end
     status_text=u8"Загружаю список скриптов..."
     if not quiet then notify("{FF0000}|{FFFFFF} Загружаю {C0C0C0}список скриптов...") end
 
@@ -1059,12 +1311,14 @@ function loadScriptsListNow(quiet, force)
                 status_text=u8"Ошибка: Не удалось прочитать JSON"
                 if not quiet then notify("{FF0000}|{FFFFFF} Ошибка {C0C0C0}парсинга JSON") end
             end
-            loading=false
+            catalog_loading=false
+            if owns_loading then loading=false end
         end,
         function(err)
             status_text=u8"Ошибка загрузки: "..err
             if not quiet then notify("{FF0000}|{FFFFFF} Ошибка загрузки: {C0C0C0}"..err) end
-            loading=false
+            catalog_loading=false
+            if owns_loading then loading=false end
             conn_ok=false
         end
     )
@@ -1142,134 +1396,88 @@ local function reportAsiConflict(script_info, asi_name)
     status_text = u8("Ошибка: найден "..asi_name.." в корне игры — удалите вручную")
 end
 
-function downloadScript(script_info, is_update)
-    local asi_found, asi_name = checkAsiConflict(script_info)
-    if asi_found then reportAsiConflict(script_info, asi_name); return end
-
+local function fastMessage(text)
+    sampAddChatMessage('{FF0000}|{FFFFFF} '..text,0xFFFFFF)
+end
+function downloadScript(si,isUpdate)
+    if loading or update_in_progress then return end
+    if type(si)~='table' or not FastIO.validName(si.file) then
+        fastMessage('Недопустимое имя файла');return
+    end
+    local conflict,conflictName=checkAsiConflict(si)
+    if conflict then reportAsiConflict(si,conflictName);return end
+    loading=true
     lua_thread.create(function()
-        if script_info.install_type == "root" then
-            local ip_pre = getInstallPath(script_info)
-            local pre_f = io.open(ip_pre .. "/" .. script_info.file, "rb")
-            if pre_f then
-                pre_f:close()
-                sampAddChatMessage("{FF0000}|{FFFFFF} ASI: {FF8800}выгружаю для обновления...", 0xFFFFFF)
-                sfCmd("pfree " .. script_info.file)
-                wait(800)
-            end
-        end
+        local succeeded,problem=pcall(function()
+            local name=tostring(si.name or si.file)
+            local ip=getInstallPath(si)
+            local path=ip..'/'..si.file
+            if not doesDirectoryExist(ip)then createDirectory(ip)end
+            status_text=u8((isUpdate and 'Обновляю: ' or 'Скачиваю: ')..name)
+            local encoded=si.file:gsub('[^%w%-%._~]',function(c)return ('%%%02X'):format(c:byte())end)
+            httpGetAsync(rawUrl(encoded),function(response)
+                local content=response.content or response.text
 
-        loading=true
-        local name=script_info.name
-        local action=is_update and "Обновляю" or "Скачиваю"
-        local ip=getInstallPath(script_info)
-        local type_name=getScriptTypeName(script_info)
-        local install_type=script_info.install_type or "moonloader"
-        local del_dup=false
-        if script_info.old_file and script_info.old_file~="" then
-            local op=ip.."/"..script_info.old_file
-            local of=io.open(op,"r")
-            if of then
-                of:close()
-                sampAddChatMessage("{FF0000}|{FFFFFF} Удаляю {C0C0C0}старый файл...",0xFFFFFF)
-                wait(50)
-                if os.remove(op) then sampAddChatMessage("{FF0000}|{FFFFFF} Старый файл {00FF00}удалён!",0xFFFFFF); wait(50)
-                else sampAddChatMessage("{FF0000}|{FFFFFF} {FF0000}Ошибка удаления старого файла!",0xFFFFFF) end
-            end
-        end
-        local base=script_info.file:match("(.+)%.[^%.]+$") or script_info.file
-        local ext=script_info.file:match("%.([^%.]+)$") or ""
-        for i=1,50 do
-            local dup=base.." ("..i..")."..ext
-            local dp=ip.."/"..dup
-            local df=io.open(dp,"r")
-            if df then
-                df:close()
-                sampAddChatMessage("{FF0000}|{FFFFFF} Найден дубликат: {C0C0C0}"..dup,0xFFFFFF)
-                if os.remove(dp) then sampAddChatMessage("{FF0000}|{FFFFFF} Дубликат {00FF00}удалён!",0xFFFFFF); del_dup=true; wait(100) end
-            end
-        end
-        status_text=u8(action..": "..name.." ("..type_name..")")
-        sampAddChatMessage("{FF0000}|{FFFFFF} "..action.." {C0C0C0}"..name.." {FFFFFF}в {C0C0C0}"..type_name,0xFFFFFF)
-        local encoded=script_info.file:gsub(" ","%%20")
-        local url=rawUrl(encoded)
-        local binary=script_info.file:match("%.luac$") or script_info.file:match("%.cs$") or
-                     script_info.file:match("%.cleo$") or script_info.file:match("%.asi$") or
-                     script_info.file:match("%.dll$")
-
-        httpGetAsync(url,
-            function(response)
-                local path=ip.."/"..script_info.file
-                local outf=io.open(path,"wb")
-                if outf then
-                    local content=binary and response.content or response.text
-                    if content then
-                        outf:write(content); outf:close(); invalidateInstallCache()
-                        local res=is_update and "обновлен" or "скачан"
-                        if script_info.old_file and script_info.old_file~="" then
-                            sampAddChatMessage("{FF0000}|{FFFFFF} Скрипт {C0C0C0}"..name.."{FFFFFF} успешно {00FF00}обновлён с новым названием!",0xFFFFFF)
-                        else
-                            sampAddChatMessage("{FF0000}|{FFFFFF} Скрипт {C0C0C0}"..name.."{FFFFFF} успешно {00FF00}"..res.."!",0xFFFFFF)
-                        end
-                        if install_type == "moonloader" then
-                            wait(100)
-                            local script_filename = script_info.file
-                            if del_dup then
-                                status_text = u8"Обнаружены дубликаты! Делаю полную перезагрузку..."
-                                sampAddChatMessage("{FF0000}|{FFFFFF} {FF0000}ВНИМАНИЕ! {FFFFFF}Дубликаты — полная перезагрузка...",0xFFFFFF)
-                                wait(200); reloadScripts()
-                            else
-                                local already_loaded = false
-                                for _, scr in ipairs(script.list()) do
-                                    if scr.filename == script_filename then
-                                        already_loaded = true
-                                        sampAddChatMessage("{FF0000}|{FFFFFF} Перезагружаю только {C0C0C0}"..name.."...",0xFFFFFF)
-                                        wait(100); scr:reload()
-                                        status_text = u8(res:gsub("^%l",string.upper).."! Перезагружен")
-                                        sampAddChatMessage("{FF0000}|{FFFFFF} {00FF00}Скрипт перезагружен!",0xFFFFFF)
-                                        break
-                                    end
-                                end
-                                if not already_loaded then
-                                    sampAddChatMessage("{FF0000}|{FFFFFF} Загружаю {C0C0C0}"..name.." {FFFFFF}впервые...",0xFFFFFF)
-                                    wait(100); script.load(script_filename)
-                                    status_text = u8(res:gsub("^%l",string.upper).."! Загружен")
-                                    sampAddChatMessage("{FF0000}|{FFFFFF} {00FF00}Скрипт загружен!",0xFFFFFF)
-                                end
-                            end
-                        elseif install_type=="cleo" then
-                            status_text=u8(res:gsub("^%l",string.upper).."! CLEO загружается...")
-                            sampAddChatMessage("{FF0000}|{FFFFFF} CLEO-скрипт загружается...",0xFFFFFF)
-                            lua_thread.create(function()
-                                wait(500); sfCmd("cs "..script_info.file.." 1")
-                                wait(300); sampAddChatMessage("{FF0000}|{FFFFFF} CLEO-скрипт {00FF00}активирован!",0xFFFFFF)
-                            end)
-                        elseif install_type=="root" then
-                            local asi_filename = script_info.file
-                            status_text = u8"ASI: загружаю плагин..."
-                            sampAddChatMessage("{FF0000}|{FFFFFF} ASI: {C0C0C0}загружаю плагин...", 0xFFFFFF)
-                            wait(600)
-                            sfCmd("pload " .. asi_filename)
-                            wait(500)
-                            status_text = u8("ASI загружен: " .. asi_filename)
-                            sampAddChatMessage("{FF0000}|{FFFFFF} ASI: {00FF00}загружен! {C0C0C0}" .. asi_filename, 0xFFFFFF)
-                        end
-                    else
-                        status_text=u8"Ошибка: Файл пуст"
-                        sampAddChatMessage("{FF0000}|{FFFFFF} Ошибка: файл пустой",0xFFFFFF)
-                        outf:close(); os.remove(path)
-                    end
-                else
-                    status_text=u8"Ошибка: Не удалось сохранить файл"
-                    sampAddChatMessage("{FF0000}|{FFFFFF} Ошибка сохранения файла",0xFFFFFF)
+                local valid,why=FastIO.validate(path,content)
+                 
+                if not valid then error(why)end
+                local old=io.open(path,'rb')
+                local previous=old and old:read('*a')
+                if old then old:close()end
+                if previous==content then
+                    local message='Уже установлена актуальная версия: '..name
+                    status_text=u8(message)
+                    fastMessage(message);return
                 end
-                loading=false
-            end,
-            function(err)
-                status_text=u8"Ошибка скачивания: "..err
-                sampAddChatMessage("{FF0000}|{FFFFFF} Ошибка скачивания: {C0C0C0}"..err,0xFFFFFF)
-                loading=false
-            end
-        )
+                if si.install_type=='root' and previous then
+                    sfCmd('pfree '..si.file);wait(800)
+                end
+
+                local installed,installError=FastIO.install(path,content)
+                 
+                if not installed then error(installError)end
+                invalidateInstallCache()
+                local removed={}
+                local function removeOld(file)
+                    if file==si.file or not FastIO.validName(file)then return end
+                    local oldPath=ip..'/'..file
+                    if not doesFileExist(oldPath)then return end
+                    if si.install_type~='root' and si.install_type~='cleo' then
+                        unloadScriptIfLoaded(file)
+                    end
+                    if os.remove(oldPath)then removed[#removed+1]=file end
+                end
+                if si.old_file and si.old_file~='' then removeOld(si.old_file)end
+                local base,ext=si.file:match('^(.*)%.([^%.]+)$')
+                if base then for i=1,50 do removeOld(base..' ('..i..').'..ext)end end
+                local installType=si.install_type or 'moonloader'
+
+                if installType=='root' then
+                    wait(600);sfCmd('pload '..si.file)
+                elseif installType=='cleo' then
+                    wait(0);sfCmd('cs '..si.file..' 1')
+                else
+                    local found=false
+                    for _,scr in ipairs(script.list())do
+                        local filename=scr.filename or tostring(scr.path or ''):match('([^/\\]+)$')
+                        if filename==si.file then
+                            found=true;wait(0);scr:reload();break
+                        end
+                    end
+                    if not found then wait(0);script.load(path)end
+                end
+                 
+                local message=(isUpdate and 'Обновлён: ' or 'Установлен: ')..name
+                status_text=u8(message)
+                fastMessage(message)
+            end,function(err)error(tostring(err))end)
+        end)
+        loading=false
+        if not succeeded then
+            local message='Ошибка загрузки: '..tostring(problem)
+            status_text=u8(message)
+            fastMessage(message)
+        end
     end)
 end
 
@@ -1307,112 +1515,52 @@ function deleteScript(si)
     end)
 end
 
-function downloadScriptCenterUpdate(new_version)
-    local su = UIX.su
-    if update_in_progress then sampAddChatMessage("{FF0000}|{FFFFFF} {FF8800}Обновление уже выполняется...", 0xFFFFFF); return end
-    if update_done then sampAddChatMessage("{FF0000}|{FFFFFF} {00FF00}Скрипт уже обновлён.", 0xFFFFFF); return end
-    update_in_progress = true
-    su.mark(new_version)
-
-    local dir       = scriptDir()
-    local target    = dir .. "/" .. SCRIPT_CENTER_FILENAME
-    local self_path = su.selfPath()
-    local same_name = (self_path:lower() == target:lower())
-    local tmp       = target .. ".new"
-    local function fail(msg)
-        os.remove(tmp)
-        update_in_progress = false
-        su.fail(msg)
+function downloadScriptCenterUpdate(newVersion)
+    if update_in_progress or update_done then return end
+    if loading then
+        fastMessage('Дождитесь окончания загрузки скрипта');return
     end
-    su.set("download", 0.15, new_version)
-    sampAddChatMessage("{FF0000}|{FFFFFF} Скачиваю {C0C0C0}новую версию v" .. new_version .. "...", 0xFFFFFF)
-
-    httpGetAsync(rawUrl(GITHUB.script_center),
-        function(response)
-            local content = response.content or response.text
-            if not su.valid(content) then fail("Ошибка: скачанный файл пуст или повреждён!"); return end
-            local ld = loadstring or load
-            if not ld(content) then fail("Ошибка: скачанный скрипт повреждён (синтаксис)!"); return end
-            su.set("install", 0.72)
-
-            
-            os.remove(tmp)
-            local outf = io.open(tmp, "wb")
-            if not outf then fail("Ошибка: не удалось создать файл!"); return end
-            outf:write(content); outf:close(); wait(100)
-            local vf = io.open(tmp, "rb")
-            local size = vf and vf:seek("end") or 0
-            if vf then vf:close() end
-            if size ~= #content then fail("Верификация провалена: файл записан не полностью!"); return end
-            su.target = 0.86
-
-            if same_name then
-                
-                local backup = target .. ".bak"
-                os.remove(backup)
-                if not os.rename(target, backup) then fail("Ошибка: не удалось заменить текущий файл!"); return end
-                if not os.rename(tmp, target) then
-                    os.rename(backup, target)
-                    fail("Ошибка: не удалось установить новый файл!"); return
+    update_in_progress=true
+     
+    lua_thread.create(function()
+        local su=UIX.su
+        local ok,problem=pcall(function()
+            local selfPath=su.selfPath()
+             
+            su.set('download',0.15,newVersion)
+            httpGetAsync(rawUrl(GITHUB.script_center),function(response)
+                local content=response.content or response.text
+                 
+                if not su.valid(content)then error('Пустой или повреждённый файл обновления')end
+                local valid,why=FastIO.validate(selfPath,content)
+                if not valid then error(why)end
+                if not content:find('Edward Script Center',1,true)then error('Получен другой скрипт')end
+                local declared=content:match([=[script_version%s*%(%s*['"]([^'"]+)]=])
+                local runtime=content:match([=[CURRENT_VERSION%s*=%s*['"]([^'"]+)]=])
+                local wanted=trimVer(newVersion)
+                if not declared or not runtime or trimVer(declared)~=trimVer(runtime)then
+                    error('Не удалось проверить версию обновления')
                 end
-                os.remove(backup)
-                for _, p in ipairs(findAllScriptCenterFiles()) do
-                    if p:lower() ~= target:lower() and not p:lower():find("%.new$") then
-                        su.unloadByPath(p); wait(50); os.remove(p); wait(30)
-                    end
+                if wanted=='' or trimVer(declared)~=wanted then
+                    error('Версия скачанного скрипта не совпадает с version.json. Попробуйте позже')
                 end
-                local vw = io.open(VERSION_FILE, "w"); if vw then vw:write(new_version); vw:close() end
-                update_in_progress = false; update_done = true
-                su.set("restart", 1.0)
-                sampAddChatMessage("{FF0000}|{FFFFFF} {00FF00}Обновление установлено! v" .. new_version, 0xFFFFFF)
-                sampAddChatMessage("{FF0000}|{FFFFFF} Перезагрузка через 2 секунды...", 0xFFFFFF)
-                wait(2000); thisScript():reload()
-                return
-            end
-
-            
-            
-            sampAddChatMessage("{FF0000}|{FFFFFF} Файл запущен под именем {C0C0C0}" .. (self_path:match("[^/]+$") or self_path) ..
-                "{FFFFFF}, ставлю новую версию отдельно...", 0xFFFFFF)
-            local tf = io.open(target, "rb")
-            if tf then
-                tf:close()
-                su.unloadByPath(target); wait(200)
-                if not os.remove(target) then
-                    os.remove(target .. ".old")
-                    if not os.rename(target, target .. ".old") then fail("Ошибка: не удалось освободить имя " .. SCRIPT_CENTER_FILENAME); return end
-                end
-            end
-            if not os.rename(tmp, target) then fail("Ошибка: не удалось установить новый файл!"); return end
-            for _, p in ipairs(findAllScriptCenterFiles()) do
-                local lp = p:lower()
-                if lp ~= target:lower() and lp ~= self_path:lower() and not lp:find("%.new$") then
-                    su.unloadByPath(p); wait(50); os.remove(p); wait(30)
-                end
-            end
-            os.remove(target .. ".old")
-
-            local ok, res = pcall(script.load, target)
-            if not ok or not res then ok, res = pcall(script.load, SCRIPT_CENTER_FILENAME) end
-            if not ok or not res then
-                
-                update_in_progress = false
-                su.fail("Не удалось запустить новую версию, перезапустите игру")
-                return
-            end
-            local vw = io.open(VERSION_FILE, "w"); if vw then vw:write(new_version); vw:close() end
-            update_in_progress = false; update_done = true
-            su.set("restart", 1.0)
-            sampAddChatMessage("{FF0000}|{FFFFFF} {00FF00}Обновление установлено! v" .. new_version, 0xFFFFFF)
-            wait(600)
-            os.remove(self_path)
-            thisScript():unload()
-        end,
-        function(err)
-            update_in_progress = false
-            su.fail("Ошибка скачивания: " .. tostring(err))
-        end
-    )
+                 
+                su.set('install',0.75,newVersion)
+                local installed,installError=FastIO.install(selfPath,content)
+                if not installed then error(installError)end
+                 
+                local f=io.open(VERSION_FILE,'w')
+                if f then f:write(declared);f:close()end
+                su.mark(declared)
+                update_done=true;update_in_progress=false
+                su.set('restart',1.0,declared)
+                fastMessage('Обновление установлено. Перезапускаю Script Center')
+                ReloadLifecycle.request()
+            end,function(reason)error(tostring(reason))end)
+        end)
+        update_in_progress=false
+        if not ok then  ;su.fail('Не удалось обновить Script Center: '..tostring(problem))end
+    end)
 end
 
 local manual_busy = false
@@ -4894,23 +5042,41 @@ end
 local function escStep(name, fn, ...)
     local ok, err = pcall(fn, ...)
     if not ok then
-        print("[ESC] " .. name .. ": " .. tostring(err))
+         
     end
     return ok
 end
 
 
 
-function onScriptTerminate(scr, quitGame)
-    if scr ~= thisScript() then return end
-    pcall(sampUnregisterChatCommand, "ec")
-    pcall(sampUnregisterChatCommand, "ecwinter")
-    local S = UIX.snow
-    if S then
-        local t = S.tex
-        S.tex, S.show, S.test = false, false, false
-        if t and t ~= 0 then pcall(imgui.ReleaseTexture, t) end
+ReloadLifecycle.configure({
+    network=FastHTTP,
+    close=function()
+        main_window[0]=false;notification_window[0]=false;notif_open_pending=false
+        anim.main_target=0;anim.main_a=0;UIX.su.show=false
+        if UIX.snow then UIX.snow.show=false;UIX.snow.test=false end
+        imgui.Process=false;imgui.ShowCursor=false;imgui.LockPlayer=false
+    end,
+    fail=function(reason)
+        update_done=false;imgui.ShowCursor=nil;imgui.LockPlayer=nil;UIX.su.fail(reason)
+    end,
+})
+ 
+local centerExited=false
+local function cleanupCenter()
+    if centerExited then return end
+    centerExited=true
+    ReloadLifecycle.closing=true;ReloadLifecycle.release();FastHTTP.beginClose()
+    for _,name in ipairs({'ec','ecwinter'})do pcall(sampUnregisterChatCommand,name)end
+    local snow=UIX.snow
+    if snow then
+        local tex=snow.tex;snow.tex=false;snow.show=false;snow.test=false
+        if tex and tex~=0 and ReloadLifecycle.active==0 then pcall(imgui.ReleaseTexture,tex)end
     end
+end
+function onExitScript()cleanupCenter()end
+function onScriptTerminate(scr,quitGame)
+    if scr==thisScript()or quitGame==true then cleanupCenter()end
 end
 
 local function ecWinterCmd()
@@ -4939,7 +5105,7 @@ function main()
         if ok then break end
         reg_tries = reg_tries + 1
         if reg_tries == 1 or reg_tries % 20 == 0 then
-            print("[ESC] sampRegisterChatCommand пока недоступна, повтор...")
+             
         end
         wait(250)
     end
@@ -4966,28 +5132,16 @@ function main()
     connected_to_server = true
     check_delay_passed  = true
     ec_ready = true
+     
 
     
-    if type(sampGetGamestate) == "function" then
-        local t = os.clock()
-        while sampGetGamestate() ~= 3 and os.clock() - t < 60 do wait(50) end
-    end
-    if type(sampIsLocalPlayerSpawned) == "function" then
-        local t = os.clock()
-        while not sampIsLocalPlayerSpawned() and os.clock() - t < 60 do wait(50) end
-    end
-    wait(1200)
-
     sampAddChatMessage("{FF0000}|{FFFF00} Edward Script Center Mobile {FFFFFF}загружен", -1)
     sampAddChatMessage("{FF0000}|{c0c0c0} /ec {FFFFFF}- меню скриптов {FF0000}By {00FFFF}Edward", -1)
 
+    lua_thread.create(function() escStep("loadScriptsListNow",loadScriptsListNow,false)end)
+    lua_thread.create(function()escStep("checkForNotification",checkForNotification,true)end)
     lua_thread.create(function()
-        wait(500)
-        escStep("loadScriptsListNow", loadScriptsListNow, false)
-        wait(250)
-        escStep("checkForNotification", checkForNotification, true)
-        wait(250)
-        escStep("checkScriptCenterUpdate", checkScriptCenterUpdate, true)
+        escStep("checkScriptCenterUpdate",checkScriptCenterUpdate,true)
         while true do
             wait(1800000)
             if not update_in_progress and not update_done then
@@ -4995,5 +5149,9 @@ function main()
             end
         end
     end)
-    wait(-1)
+    while true do
+        ReloadLifecycle.step()
+        wait(0)
+    end
 end
+
