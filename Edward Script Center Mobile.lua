@@ -1,12 +1,69 @@
 script_name("Edward Script Center Mobile")
 script_author("EdwardDisney0")
-script_version("4.0")
+script_version("4.1")
 
 require "lib.moonloader"
 local imgui = require("mimgui")
-local sampev = require("lib.samp.events")
 local encoding = require("encoding")
 local ffi = require("ffi")
+local restoreTextMeasure=(function()
+local M={}
+function M.install(ffi,imgui)
+    if ffi.arch~='arm64' then return function()end end
+    local original=imgui.CalcTextSize
+    local call,owner
+    local ok=pcall(function()
+        pcall(ffi.cdef,[[void *mmap(void *, size_t, int, int, int, long);
+            int mprotect(void *, size_t, int);
+            int munmap(void *, size_t);]])
+        local target=ffi.cast('void *',ffi.C.igCalcTextSize)
+        assert(target~=ffi.NULL)
+        local page=ffi.C.mmap(nil,4096,3,0x22,-1,0)
+        assert(page~=ffi.NULL and page~=ffi.cast('void *',-1))
+        local hex='fd7bbea9fd030091f30b00f9f30303aa1f2003d51f2003d5d000005800023fd66006002df30b40f9fd7bc2a8c0035fd60000000000000000'
+        local code=hex:gsub('..',function(pair)return string.char(tonumber(pair,16))end)
+        ffi.copy(page,code,#code)
+        ffi.cast('void **',ffi.cast('uint8_t *',page)+48)[0]=target
+        if ffi.C.mprotect(page,4096,5)~=0 then ffi.C.munmap(page,4096);error('text mapping')end
+        owner=ffi.gc(ffi.new('uint8_t[1]'),function()ffi.C.munmap(page,4096)end)
+        call=ffi.cast('void (*)(const char *,const char *,int,float,float *)',page)
+    end)
+    if not ok then call=nil end
+    local function measure(text,textEnd,hide,wrap)
+        if text==nil or text==''then return imgui.ImVec2(0,0)end
+        text=tostring(text)
+        if type(textEnd)=='boolean'then hide=textEnd;textEnd=nil
+        elseif type(textEnd)=='number'then wrap=textEnd;textEnd=nil end
+        wrap=tonumber(wrap)or -1
+        if call and owner then
+            local out=ffi.new('float[2]')
+            call(text,textEnd or nil,hide and 1 or 0,wrap,out)
+            local x,y=tonumber(out[0]),tonumber(out[1])
+            if x==x and y==y and x>=0 and y>=0 and x<1e7 and y<1e7 then return imgui.ImVec2(x,y)end
+        end
+        if hide then text=text:match('^(.-)##')or text end
+        local fontSize=16
+        if type(imgui.GetFontSize)=='function'then
+            local valid,value=pcall(imgui.GetFontSize)
+            if valid and type(value)=='number'and value>0 then fontSize=value end
+        end
+        local width,lines=0,0
+        for line in (text..'\n'):gmatch('(.-)\n')do
+            local count=0
+            for byte in line:gmatch('.')do if byte:byte()<128 or byte:byte()>=192 then count=count+1 end end
+            local w=count*fontSize*0.55
+            if wrap>0 then lines=lines+math.max(1,math.ceil(w/wrap));w=math.min(w,wrap)else lines=lines+1 end
+            width=math.max(width,w)
+        end
+        return imgui.ImVec2(width,lines*fontSize)
+    end
+    if jit and jit.off then jit.off(measure,true)end
+    imgui.CalcTextSize=measure
+    return function()if imgui.CalcTextSize==measure then imgui.CalcTextSize=original end end
+end
+return M
+
+end)().install(ffi,imgui)
 
 local UIX = { S = 1, mobile = false, clip0 = -1e9, clip1 = 1e9, stats_dirty = false }
 do
@@ -327,7 +384,7 @@ end
 encoding.default = 'CP1251'
 u8 = encoding.UTF8
 
-CURRENT_VERSION = "4.0"
+CURRENT_VERSION = "4.1"
 
 local GITHUB = {
     repo          = "EdwardDisney0/Edward-Scripts-New-Engine",
@@ -371,7 +428,7 @@ function M.new(imgui)
     local frames,initializers={},{}
     local rawFrame,rawInit=imgui.OnFrame,imgui.OnInitialize
     local wrappedFrame,wrappedInit
-    local L={closing=false,active=0,released=false}
+    local L={closing=false,active=0,released=false,suspended=false}
     local config
     local function invoke(fn,...)
         if not fn then return end
@@ -386,14 +443,14 @@ function M.new(imgui)
         local cond,before,draw
         if c~=nil then cond,before,draw=a,b,c elseif b~=nil then cond,draw=a,b else draw=a end
         local sub=rawFrame(function(...)
-            if L.closing then return false end
+            if L.closing or L.suspended then return false end
             if type(cond)=='function'then return invoke(cond,...)end
             if cond==nil then return true end
             return cond
         end,function(...)
-            if not L.closing then return invoke(before,...)end
+            if not L.closing and not L.suspended then return invoke(before,...)end
         end,function(...)
-            if not L.closing then return invoke(draw,...)end
+            if not L.closing and not L.suspended then return invoke(draw,...)end
         end)
         frames[#frames+1]=sub
         return sub
@@ -409,6 +466,16 @@ function M.new(imgui)
         frames[#frames+1]=sub;return sub
     end
     function L.configure(opts)config=opts end
+    function L.pauseUI()
+        L.suspended=true
+        if config and config.close then config.close()end
+         
+    end
+    function L.resumeUI()
+        L.suspended=false
+        imgui.ShowCursor=nil;imgui.LockPlayer=nil
+         
+    end
     function L.release()
         if L.released then return end
         L.released=true
@@ -429,7 +496,7 @@ function M.new(imgui)
         if L.released then
             for _,list in ipairs({frames,initializers})do for _,sub in ipairs(list)do if sub then sub.active=sub._reloadWasActive end end end
         end
-        L.released=false;L.closing=false;L.pending=nil
+        L.released=false;L.closing=false;L.suspended=false;L.pending=nil
         imgui.OnFrame=wrappedFrame;imgui.OnInitialize=wrappedInit
         if config.network.resume then config.network.resume()end
          
@@ -589,7 +656,7 @@ function M.new(dir,json,clockFn,onMain)
         end
         if value.type~='file' or value.encoding~='base64' then return nil,'Unsupported GitHub API response' end
         local content=M.decodeBase64(value.content)
-        if not content or #content~=tonumber(value.size)then return nil,'Incomplete GitHub API content' end
+        if not content or #content~=tonumber(value.size)then return nil,'Incomplete GitHub API content: expected='..tostring(value.size)..' decoded='..tostring(content and #content)..' base64='..tostring(type(value.content)=='string'and #value.content) end
         return content
     end
     local function transport(url)
@@ -616,7 +683,7 @@ function M.new(dir,json,clockFn,onMain)
                     if tonumber(current)and current>0 and not a.first then a.first=clock()end
                 end
                 if status==-1 then a.error='Native download failed (status=-1)';a.done=true;a.finished=clock()end
-                if status==6 or status==58 then
+                if status==58 then
                     a.done=true;a.finished=clock()
                     if a.abandoned then os.remove(a.path)end
                 end
@@ -1521,6 +1588,8 @@ function downloadScriptCenterUpdate(newVersion)
         fastMessage('Дождитесь окончания загрузки скрипта');return
     end
     update_in_progress=true
+    if ReloadLifecycle.pauseUI then ReloadLifecycle.pauseUI()end
+    fastMessage('Скачиваю обновление Script Center')
      
     lua_thread.create(function()
         local su=UIX.su
@@ -1532,12 +1601,15 @@ function downloadScriptCenterUpdate(newVersion)
                 local content=response.content or response.text
                  
                 if not su.valid(content)then error('Пустой или повреждённый файл обновления')end
+                 
                 local valid,why=FastIO.validate(selfPath,content)
-                if not valid then error(why)end
+                if not valid then  error(why)end
+                 
                 if not content:find('Edward Script Center',1,true)then error('Получен другой скрипт')end
                 local declared=content:match([=[script_version%s*%(%s*['"]([^'"]+)]=])
                 local runtime=content:match([=[CURRENT_VERSION%s*=%s*['"]([^'"]+)]=])
                 local wanted=trimVer(newVersion)
+                 
                 if not declared or not runtime or trimVer(declared)~=trimVer(runtime)then
                     error('Не удалось проверить версию обновления')
                 end
@@ -1546,6 +1618,7 @@ function downloadScriptCenterUpdate(newVersion)
                 end
                  
                 su.set('install',0.75,newVersion)
+                 
                 local installed,installError=FastIO.install(selfPath,content)
                 if not installed then error(installError)end
                  
@@ -1556,10 +1629,14 @@ function downloadScriptCenterUpdate(newVersion)
                 su.set('restart',1.0,declared)
                 fastMessage('Обновление установлено. Перезапускаю Script Center')
                 ReloadLifecycle.request()
-            end,function(reason)error(tostring(reason))end)
+            end,function(reason) error(tostring(reason))end)
         end)
         update_in_progress=false
-        if not ok then  su.fail('Не удалось обновить Script Center: '..tostring(problem))end
+        if not ok then
+             
+            if ReloadLifecycle.resumeUI then ReloadLifecycle.resumeUI()end
+            su.fail('Не удалось обновить Script Center: '..tostring(problem))
+        end
     end)
 end
 
@@ -4999,13 +5076,6 @@ imgui.OnFrame(function() return UIX.su.show end, function()
     UI_ALPHA = 1
 end)
 
-function sampev.onServerMessage(color, text)
-    local clean = text:gsub("{%x%x%x%x%x%x}","")
-    if clean:find("event.setActiveView") then
-        return false
-    end
-end
-
 function migrateOldConfigs()
     ensureConfigDir()
     local old = getWorkingDirectory() .. "/config/"
@@ -5066,7 +5136,7 @@ local centerExited=false
 local function cleanupCenter()
     if centerExited then return end
     centerExited=true
-    ReloadLifecycle.closing=true;ReloadLifecycle.release();FastHTTP.beginClose()
+    ReloadLifecycle.closing=true;ReloadLifecycle.release();FastHTTP.beginClose();restoreTextMeasure()
     for _,name in ipairs({'ec','ecwinter'})do pcall(sampUnregisterChatCommand,name)end
     local snow=UIX.snow
     if snow then
