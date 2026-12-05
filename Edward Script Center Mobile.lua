@@ -455,7 +455,7 @@ function M.new(imgui)
             p.stage='draining'
         elseif p.stage=='draining'then
             if L.active==0 and config.network.idle()then
-                 ;p.stage='quiescent';p.after=now+150
+                 p.stage='quiescent';p.after=now+150
             elseif now>=p.deadline then restore('Сетевые операции ещё выполняются. Повторите обновление')end
         elseif p.stage=='quiescent'then
             if now>=p.after and L.active==0 then L.release();p.stage='released';p.ticks=2 end
@@ -1559,7 +1559,7 @@ function downloadScriptCenterUpdate(newVersion)
             end,function(reason)error(tostring(reason))end)
         end)
         update_in_progress=false
-        if not ok then  ;su.fail('Не удалось обновить Script Center: '..tostring(problem))end
+        if not ok then  su.fail('Не удалось обновить Script Center: '..tostring(problem))end
     end)
 end
 
