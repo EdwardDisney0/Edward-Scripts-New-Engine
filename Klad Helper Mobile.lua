@@ -1,5 +1,6 @@
 script_name("Klad Helper")
 script_authors("Edward")
+script_version("1.1-pedfix")
 
 local ev = require 'samp.events'
 local json = require 'dkjson'
@@ -42,41 +43,41 @@ local function norm(s)
     return s
 end
 local ITEMS_LIST = {
-    "Укроп","Материалы","Золото","Серебро","Мото ящик","Крышечка R-Cola","Подарок",
-    "Сертификат на AZ Coins","Семейный талон","Бронза","Ящик Marvel","Ящик Американских звезд",
-    "Авто ящик","Ящик Джентльмена","Бронзовая рулетка","Серебряная рулетка","Золотая рулетка",
-    "Коленвал (improv)","Распредвал (improv)","Прямоток (improv)","Турбокомпрессор (improv)",
-    "Нагнетатель (improv)","Сцепление (improv)","КПП (improv)","Дифференциал (improv)",
-    "Подвеска (improv)","Тормоза (improv)",
-    "Коленвал (sport)","Распредвал (sport)","Прямоток (sport)","Турбокомпрессор (sport)",
-    "Нагнетатель (sport)","Сцепление (sport)","КПП (sport)","Дифференциал (sport)",
-    "Подвеска (sport)","Тормоза (sport)",
-    "Коленвал (sport+)","Распредвал (sport+)","Прямоток (sport+)","Турбокомпрессор (sport+)",
-    "Нагнетатель (sport+)","Сцепление (sport+)","КПП (sport+)","Дифференциал (sport+)",
-    "Подвеска (sport+)","Тормоза (sport+)",
-    "Чип-тюнинг (STAGE 1)","Чип-тюнинг (STAGE 2)","Чип-тюнинг (STAGE 3)",
-    "Кусок чертежа","Чертеж Гучи","Чертеж Луи Витон","Чертеж Шанель","Чертеж Найк",
-    "Чертеж Адидас","Чертеж Суприм","Чертеж одежды","Чертеж музыкальных инструментов",
-    "Чертеж дисков","Чертеж шлемов","Чертеж причесок","Чертеж Барбер","Чертеж сумок бизнесмена",
-    "Чертеж винилов","Чертеж бамперов","Чертеж спойлеров","Чертеж крыльев ангела",
-    "Чертеж предметов майнинга","Чертеж масок","Чертеж досок для серфинга","Чертеж костяных маски",
-    "Чертеж нашивок","Чертеж головных уборов","Чертеж шарфов","Чертеж предметов для участка",
-    "Чертеж новогодних предметов","Чертеж капотов","Чертеж предметов теплицы","DeLorean DMC-12",
-    "Компенсатор (Deagle)","Цевьё (Deagle)","Приклад (Deagle)",
-    "Компенсатор (M4)","Цевьё (M4)","Приклад (M4)",
-    "Компенсатор (AK-47)","Цевьё (AK-47)","Приклад (AK-47)",
-    "Компенсатор (Country Rifle)","Цевьё (Country Rifle)","Приклад (Country Rifle)",
-    "Компенсатор (MP5)","Цевьё (MP5)","Приклад (MP5)",
-    "Компенсатор (Shotgun)","Цевьё (Shotgun)","Приклад (Shotgun)",
-    "Компенсатор (Uzi)","Цевьё (Uzi)","Приклад (Uzi)",
-    "Компенсатор (Sniper Rifle)","Цевьё (Sniper Rifle)","Приклад (Sniper Rifle)",
-    "Крылья ангелов (зеленые)","Крылья ангелов (голубые)","Крылья ангелов (синие)",
-    "Крылья ангелов (фиолетовые)","Крылья ангелов (черные)","Крылья ангелов (белые)",
-    "Крылья ангелов (красные)","Крылья ангелов (желтые)",
-    "Фотоаппарат","Канистра на бедро",
-    "Диски-1","Диски-2","Диски-3","Диски-4","Диски-5","Диски-6","Диски-7",
-    "Диски-8","Диски-9","Диски-10","Диски-11","Диски-12","Диски-13","Диски-14",
-    "Диски-15","Диски-16","Диски-17",
+    "РЈРєСЂРѕРї","РњР°С‚РµСЂРёР°Р»С‹","Р—РѕР»РѕС‚Рѕ","РЎРµСЂРµР±СЂРѕ","РњРѕС‚Рѕ СЏС‰РёРє","РљСЂС‹С€РµС‡РєР° R-Cola","РџРѕРґР°СЂРѕРє",
+    "РЎРµСЂС‚РёС„РёРєР°С‚ РЅР° AZ Coins","РЎРµРјРµР№РЅС‹Р№ С‚Р°Р»РѕРЅ","Р‘СЂРѕРЅР·Р°","РЇС‰РёРє Marvel","РЇС‰РёРє РђРјРµСЂРёРєР°РЅСЃРєРёС… Р·РІРµР·Рґ",
+    "РђРІС‚Рѕ СЏС‰РёРє","РЇС‰РёРє Р”Р¶РµРЅС‚Р»СЊРјРµРЅР°","Р‘СЂРѕРЅР·РѕРІР°СЏ СЂСѓР»РµС‚РєР°","РЎРµСЂРµР±СЂСЏРЅР°СЏ СЂСѓР»РµС‚РєР°","Р—РѕР»РѕС‚Р°СЏ СЂСѓР»РµС‚РєР°",
+    "РљРѕР»РµРЅРІР°Р» (improv)","Р Р°СЃРїСЂРµРґРІР°Р» (improv)","РџСЂСЏРјРѕС‚РѕРє (improv)","РўСѓСЂР±РѕРєРѕРјРїСЂРµСЃСЃРѕСЂ (improv)",
+    "РќР°РіРЅРµС‚Р°С‚РµР»СЊ (improv)","РЎС†РµРїР»РµРЅРёРµ (improv)","РљРџРџ (improv)","Р”РёС„С„РµСЂРµРЅС†РёР°Р» (improv)",
+    "РџРѕРґРІРµСЃРєР° (improv)","РўРѕСЂРјРѕР·Р° (improv)",
+    "РљРѕР»РµРЅРІР°Р» (sport)","Р Р°СЃРїСЂРµРґРІР°Р» (sport)","РџСЂСЏРјРѕС‚РѕРє (sport)","РўСѓСЂР±РѕРєРѕРјРїСЂРµСЃСЃРѕСЂ (sport)",
+    "РќР°РіРЅРµС‚Р°С‚РµР»СЊ (sport)","РЎС†РµРїР»РµРЅРёРµ (sport)","РљРџРџ (sport)","Р”РёС„С„РµСЂРµРЅС†РёР°Р» (sport)",
+    "РџРѕРґРІРµСЃРєР° (sport)","РўРѕСЂРјРѕР·Р° (sport)",
+    "РљРѕР»РµРЅРІР°Р» (sport+)","Р Р°СЃРїСЂРµРґРІР°Р» (sport+)","РџСЂСЏРјРѕС‚РѕРє (sport+)","РўСѓСЂР±РѕРєРѕРјРїСЂРµСЃСЃРѕСЂ (sport+)",
+    "РќР°РіРЅРµС‚Р°С‚РµР»СЊ (sport+)","РЎС†РµРїР»РµРЅРёРµ (sport+)","РљРџРџ (sport+)","Р”РёС„С„РµСЂРµРЅС†РёР°Р» (sport+)",
+    "РџРѕРґРІРµСЃРєР° (sport+)","РўРѕСЂРјРѕР·Р° (sport+)",
+    "Р§РёРї-С‚СЋРЅРёРЅРі (STAGE 1)","Р§РёРї-С‚СЋРЅРёРЅРі (STAGE 2)","Р§РёРї-С‚СЋРЅРёРЅРі (STAGE 3)",
+    "РљСѓСЃРѕРє С‡РµСЂС‚РµР¶Р°","Р§РµСЂС‚РµР¶ Р“СѓС‡Рё","Р§РµСЂС‚РµР¶ Р›СѓРё Р’РёС‚РѕРЅ","Р§РµСЂС‚РµР¶ РЁР°РЅРµР»СЊ","Р§РµСЂС‚РµР¶ РќР°Р№Рє",
+    "Р§РµСЂС‚РµР¶ РђРґРёРґР°СЃ","Р§РµСЂС‚РµР¶ РЎСѓРїСЂРёРј","Р§РµСЂС‚РµР¶ РѕРґРµР¶РґС‹","Р§РµСЂС‚РµР¶ РјСѓР·С‹РєР°Р»СЊРЅС‹С… РёРЅСЃС‚СЂСѓРјРµРЅС‚РѕРІ",
+    "Р§РµСЂС‚РµР¶ РґРёСЃРєРѕРІ","Р§РµСЂС‚РµР¶ С€Р»РµРјРѕРІ","Р§РµСЂС‚РµР¶ РїСЂРёС‡РµСЃРѕРє","Р§РµСЂС‚РµР¶ Р‘Р°СЂР±РµСЂ","Р§РµСЂС‚РµР¶ СЃСѓРјРѕРє Р±РёР·РЅРµСЃРјРµРЅР°",
+    "Р§РµСЂС‚РµР¶ РІРёРЅРёР»РѕРІ","Р§РµСЂС‚РµР¶ Р±Р°РјРїРµСЂРѕРІ","Р§РµСЂС‚РµР¶ СЃРїРѕР№Р»РµСЂРѕРІ","Р§РµСЂС‚РµР¶ РєСЂС‹Р»СЊРµРІ Р°РЅРіРµР»Р°",
+    "Р§РµСЂС‚РµР¶ РїСЂРµРґРјРµС‚РѕРІ РјР°Р№РЅРёРЅРіР°","Р§РµСЂС‚РµР¶ РјР°СЃРѕРє","Р§РµСЂС‚РµР¶ РґРѕСЃРѕРє РґР»СЏ СЃРµСЂС„РёРЅРіР°","Р§РµСЂС‚РµР¶ РєРѕСЃС‚СЏРЅС‹С… РјР°СЃРєРё",
+    "Р§РµСЂС‚РµР¶ РЅР°С€РёРІРѕРє","Р§РµСЂС‚РµР¶ РіРѕР»РѕРІРЅС‹С… СѓР±РѕСЂРѕРІ","Р§РµСЂС‚РµР¶ С€Р°СЂС„РѕРІ","Р§РµСЂС‚РµР¶ РїСЂРµРґРјРµС‚РѕРІ РґР»СЏ СѓС‡Р°СЃС‚РєР°",
+    "Р§РµСЂС‚РµР¶ РЅРѕРІРѕРіРѕРґРЅРёС… РїСЂРµРґРјРµС‚РѕРІ","Р§РµСЂС‚РµР¶ РєР°РїРѕС‚РѕРІ","Р§РµСЂС‚РµР¶ РїСЂРµРґРјРµС‚РѕРІ С‚РµРїР»РёС†С‹","DeLorean DMC-12",
+    "РљРѕРјРїРµРЅСЃР°С‚РѕСЂ (Deagle)","Р¦РµРІСЊС‘ (Deagle)","РџСЂРёРєР»Р°Рґ (Deagle)",
+    "РљРѕРјРїРµРЅСЃР°С‚РѕСЂ (M4)","Р¦РµРІСЊС‘ (M4)","РџСЂРёРєР»Р°Рґ (M4)",
+    "РљРѕРјРїРµРЅСЃР°С‚РѕСЂ (AK-47)","Р¦РµРІСЊС‘ (AK-47)","РџСЂРёРєР»Р°Рґ (AK-47)",
+    "РљРѕРјРїРµРЅСЃР°С‚РѕСЂ (Country Rifle)","Р¦РµРІСЊС‘ (Country Rifle)","РџСЂРёРєР»Р°Рґ (Country Rifle)",
+    "РљРѕРјРїРµРЅСЃР°С‚РѕСЂ (MP5)","Р¦РµРІСЊС‘ (MP5)","РџСЂРёРєР»Р°Рґ (MP5)",
+    "РљРѕРјРїРµРЅСЃР°С‚РѕСЂ (Shotgun)","Р¦РµРІСЊС‘ (Shotgun)","РџСЂРёРєР»Р°Рґ (Shotgun)",
+    "РљРѕРјРїРµРЅСЃР°С‚РѕСЂ (Uzi)","Р¦РµРІСЊС‘ (Uzi)","РџСЂРёРєР»Р°Рґ (Uzi)",
+    "РљРѕРјРїРµРЅСЃР°С‚РѕСЂ (Sniper Rifle)","Р¦РµРІСЊС‘ (Sniper Rifle)","РџСЂРёРєР»Р°Рґ (Sniper Rifle)",
+    "РљСЂС‹Р»СЊСЏ Р°РЅРіРµР»РѕРІ (Р·РµР»РµРЅС‹Рµ)","РљСЂС‹Р»СЊСЏ Р°РЅРіРµР»РѕРІ (РіРѕР»СѓР±С‹Рµ)","РљСЂС‹Р»СЊСЏ Р°РЅРіРµР»РѕРІ (СЃРёРЅРёРµ)",
+    "РљСЂС‹Р»СЊСЏ Р°РЅРіРµР»РѕРІ (С„РёРѕР»РµС‚РѕРІС‹Рµ)","РљСЂС‹Р»СЊСЏ Р°РЅРіРµР»РѕРІ (С‡РµСЂРЅС‹Рµ)","РљСЂС‹Р»СЊСЏ Р°РЅРіРµР»РѕРІ (Р±РµР»С‹Рµ)",
+    "РљСЂС‹Р»СЊСЏ Р°РЅРіРµР»РѕРІ (РєСЂР°СЃРЅС‹Рµ)","РљСЂС‹Р»СЊСЏ Р°РЅРіРµР»РѕРІ (Р¶РµР»С‚С‹Рµ)",
+    "Р¤РѕС‚РѕР°РїРїР°СЂР°С‚","РљР°РЅРёСЃС‚СЂР° РЅР° Р±РµРґСЂРѕ",
+    "Р”РёСЃРєРё-1","Р”РёСЃРєРё-2","Р”РёСЃРєРё-3","Р”РёСЃРєРё-4","Р”РёСЃРєРё-5","Р”РёСЃРєРё-6","Р”РёСЃРєРё-7",
+    "Р”РёСЃРєРё-8","Р”РёСЃРєРё-9","Р”РёСЃРєРё-10","Р”РёСЃРєРё-11","Р”РёСЃРєРё-12","Р”РёСЃРєРё-13","Р”РёСЃРєРё-14",
+    "Р”РёСЃРєРё-15","Р”РёСЃРєРё-16","Р”РёСЃРєРё-17",
 }
 
 local KLAD_COORDS = {
@@ -199,14 +200,14 @@ local function setAccentHSV()
 end
 
 local PRESETS = {
-    { "Фиолетовый", .58, .25, .95 },
-    { "Синий",      .20, .45, .95 },
-    { "Голубой",    .10, .72, .90 },
-    { "Зелёный",    .18, .78, .40 },
-    { "Золотой",    .95, .72, .15 },
-    { "Оранжевый",  .98, .50, .15 },
-    { "Красный",    .95, .25, .32 },
-    { "Розовый",    .95, .30, .70 },
+    { "Р¤РёРѕР»РµС‚РѕРІС‹Р№", .58, .25, .95 },
+    { "РЎРёРЅРёР№",      .20, .45, .95 },
+    { "Р“РѕР»СѓР±РѕР№",    .10, .72, .90 },
+    { "Р—РµР»С‘РЅС‹Р№",    .18, .78, .40 },
+    { "Р—РѕР»РѕС‚РѕР№",    .95, .72, .15 },
+    { "РћСЂР°РЅР¶РµРІС‹Р№",  .98, .50, .15 },
+    { "РљСЂР°СЃРЅС‹Р№",    .95, .25, .32 },
+    { "Р РѕР·РѕРІС‹Р№",    .95, .30, .70 },
 }
 
 local function saveSettings()
@@ -264,8 +265,14 @@ local function resetCollected()
 end
 
 local function playerPos()
-    local ok, x, y, z = pcall(getCharCoordinates, PLAYER_PED)
-    if ok and x then return x, y, z end
+    local ped = tonumber(PLAYER_PED)
+    if not ped or ped ~= ped or ped <= 0 or ped == math.huge then return nil end
+    if type(doesCharExist) ~= 'function' or type(getCharCoordinates) ~= 'function' then return nil end
+    local checked, exists = pcall(doesCharExist, ped)
+    if not checked or not exists or exists == 0 then return nil end
+    local ok, x, y, z = pcall(getCharCoordinates, ped)
+    if ok and type(x) == 'number' and type(y) == 'number' and type(z) == 'number'
+        and x == x and y == y and z == z then return x, y, z end
 end
 
 local lastCollectCheck = 0
@@ -309,14 +316,14 @@ local function spawnKladPickups(silent)
     end
     kladPointsActive = true
     if not silent then
-        chat("{FF0000}| {FFFFFF}Klad Helper {FFFFFF}Метки созданы! {c0c0c0}(" .. cnt .. " шт.)", -1)
+        chat("{FF0000}| {FFFFFF}Klad Helper {FFFFFF}РњРµС‚РєРё СЃРѕР·РґР°РЅС‹! {c0c0c0}(" .. cnt .. " С€С‚.)", -1)
     end
 end
 
 local function removeKladPickups()
     clearMarks()
     kladPointsActive = false
-    chat("{FF0000}| {FFFFFF}Klad Helper {FFFFFF}Все метки убраны!", -1)
+    chat("{FF0000}| {FFFFFF}Klad Helper {FFFFFF}Р’СЃРµ РјРµС‚РєРё СѓР±СЂР°РЅС‹!", -1)
 end
 
 local function loadFilter()
@@ -421,7 +428,7 @@ end
 
 imgui.OnInitialize(function()
     if not initFont() then
-        chat("{FF0000}| {FFFFFF}Klad Helper {FFFFFF}Ошибка загрузки шрифта")
+        chat("{FF0000}| {FFFFFF}Klad Helper {FFFFFF}РћС€РёР±РєР° Р·Р°РіСЂСѓР·РєРё С€СЂРёС„С‚Р°")
     end
     pcall(applyTheme)
 end)
@@ -455,7 +462,7 @@ local function sendSelect(id)
     end)
     if not ok and not sendWarned then
         sendWarned = true
-        chat("{FF0000}| {FFFFFF}Klad Helper {FFFFFF}Не удалось отправить пакет: {c0c0c0}" .. tostring(err))
+        chat("{FF0000}| {FFFFFF}Klad Helper {FFFFFF}РќРµ СѓРґР°Р»РѕСЃСЊ РѕС‚РїСЂР°РІРёС‚СЊ РїР°РєРµС‚: {c0c0c0}" .. tostring(err))
     end
 end
 
@@ -520,7 +527,7 @@ local function saveChest(items, fromTimer)
     end
     local f = io.open(logFile, 'w+')
     if f then f:write(json.encode(data, { indent = true })); f:close() end
-    if cfg.chatNotify then chat("{FF0000}| {FFFFFF}Klad Helper {FFFFFF}Сохранен клад #{c0c0c0}" .. data[date].chests_opened, -1) end
+    if cfg.chatNotify then chat("{FF0000}| {FFFFFF}Klad Helper {FFFFFF}РЎРѕС…СЂР°РЅРµРЅ РєР»Р°Рґ #{c0c0c0}" .. data[date].chests_opened, -1) end
 end
 
 local function prepareDates()
@@ -639,7 +646,7 @@ end
 local function onCefText(str)
     str = norm(str)
     dbg("text: " .. str:sub(1, 90):gsub("%s+", " "))
-    if str:find("из клада", 1, true) then
+    if str:find("РёР· РєР»Р°РґР°", 1, true) then
         isKladChest = true
         chestSeenAt = os.clock()
         return
@@ -962,40 +969,40 @@ function Ic.car(cx, cy, s, c, c2)
 end
 
 local WINGC = {
-    {"зелен", .3, .85, .45}, {"голуб", .4, .85, 1}, {"син", .25, .45, 1}, {"фиолет", .65, .35, 1},
-    {"черн", .25, .25, .3}, {"бел", .95, .95, 1}, {"красн", .95, .3, .3}, {"желт", .98, .85, .25},
+    {"Р·РµР»РµРЅ", .3, .85, .45}, {"РіРѕР»СѓР±", .4, .85, 1}, {"СЃРёРЅ", .25, .45, 1}, {"С„РёРѕР»РµС‚", .65, .35, 1},
+    {"С‡РµСЂРЅ", .25, .25, .3}, {"Р±РµР»", .95, .95, 1}, {"РєСЂР°СЃРЅ", .95, .3, .3}, {"Р¶РµР»С‚", .98, .85, .25},
 }
 local function itemIcon(name, cx, cy, s)
     local n = strLower(name)
     local function has(w) return n:find(w, 1, true) ~= nil end
     local dark = c4(.08, .08, .12, 1)
     local metal
-    if has("золот") then metal = {c4(.98,.80,.22,1), c4(.72,.52,.08,1)}
-    elseif has("серебр") then metal = {c4(.82,.86,.95,1), c4(.52,.58,.72,1)}
-    elseif has("бронз") then metal = {c4(.85,.52,.28,1), c4(.56,.30,.14,1)} end
-    if has("рулетк") then Ic.wheel(cx, cy, s, (metal or {c4(.9,.3,.3,1)})[1], dark)
+    if has("Р·РѕР»РѕС‚") then metal = {c4(.98,.80,.22,1), c4(.72,.52,.08,1)}
+    elseif has("СЃРµСЂРµР±СЂ") then metal = {c4(.82,.86,.95,1), c4(.52,.58,.72,1)}
+    elseif has("Р±СЂРѕРЅР·") then metal = {c4(.85,.52,.28,1), c4(.56,.30,.14,1)} end
+    if has("СЂСѓР»РµС‚Рє") then Ic.wheel(cx, cy, s, (metal or {c4(.9,.3,.3,1)})[1], dark)
     elseif has("sport+") then Ic.gear(cx, cy, s, c4(1,.6,.25,1), dark)
     elseif has("sport") then Ic.gear(cx, cy, s, c4(.4,.65,1,1), dark)
     elseif has("improv") then Ic.gear(cx, cy, s, c4(.45,.85,.5,1), dark)
-    elseif has("чип") then Ic.chip(cx, cy, s, c4(.35,.9,.85,1), dark)
-    elseif has("чертеж") or has("чертёж") then Ic.doc(cx, cy, s, c4(.45,.7,1,1), dark)
-    elseif has("компенсатор") or has("цев") or has("приклад") then Ic.gun(cx, cy, s, c4(.7,.72,.8,1), dark)
-    elseif has("крылья") then
+    elseif has("С‡РёРї") then Ic.chip(cx, cy, s, c4(.35,.9,.85,1), dark)
+    elseif has("С‡РµСЂС‚РµР¶") or has("С‡РµСЂС‚С‘Р¶") then Ic.doc(cx, cy, s, c4(.45,.7,1,1), dark)
+    elseif has("РєРѕРјРїРµРЅСЃР°С‚РѕСЂ") or has("С†РµРІ") or has("РїСЂРёРєР»Р°Рґ") then Ic.gun(cx, cy, s, c4(.7,.72,.8,1), dark)
+    elseif has("РєСЂС‹Р»СЊСЏ") then
         local col = {.9,.9,1}
         for _, w in ipairs(WINGC) do if has(w[1]) then col = {w[2], w[3], w[4]}; break end end
         Ic.wings(cx, cy, s, c4(col[1], col[2], col[3], 1), c4(col[1]*.65, col[2]*.65, col[3]*.65, 1))
-    elseif has("диск") then Ic.wheel(cx, cy, s, c4(.75,.78,.88,1), dark)
-    elseif has("фотоаппарат") then Ic.camera(cx, cy, s, c4(.7,.72,.85,1), dark)
-    elseif has("канистр") then Ic.can(cx, cy, s, c4(.9,.35,.3,1), c4(.55,.15,.12,1))
+    elseif has("РґРёСЃРє") then Ic.wheel(cx, cy, s, c4(.75,.78,.88,1), dark)
+    elseif has("С„РѕС‚РѕР°РїРїР°СЂР°С‚") then Ic.camera(cx, cy, s, c4(.7,.72,.85,1), dark)
+    elseif has("РєР°РЅРёСЃС‚СЂ") then Ic.can(cx, cy, s, c4(.9,.35,.3,1), c4(.55,.15,.12,1))
     elseif has("delorean") then Ic.car(cx, cy, s, c4(.8,.82,.9,1), dark)
     elseif metal then Ic.coin(cx, cy, s, metal[1], metal[2])
-    elseif has("укроп") then Ic.leaf(cx, cy, s, c4(.35,.85,.45,1), c4(.12,.45,.22,1))
-    elseif has("материал") then Ic.box(cx, cy, s, c4(.80,.60,.35,1), c4(.55,.38,.20,1))
-    elseif has("ящик") then Ic.box(cx, cy, s, c4(.95,.70,.25,1), c4(.70,.45,.12,1))
-    elseif has("крышеч") then Ic.cap(cx, cy, s, c4(.95,.30,.30,1), c4(1,1,1,.9))
-    elseif has("подар") then Ic.gift(cx, cy, s, c4(1,.45,.78,1), dark)
-    elseif has("сертификат") then Ic.ticket(cx, cy, s, c4(.30,.80,1,1), dark)
-    elseif has("талон") then Ic.ticket(cx, cy, s, c4(1,.70,.30,1), dark)
+    elseif has("СѓРєСЂРѕРї") then Ic.leaf(cx, cy, s, c4(.35,.85,.45,1), c4(.12,.45,.22,1))
+    elseif has("РјР°С‚РµСЂРёР°Р»") then Ic.box(cx, cy, s, c4(.80,.60,.35,1), c4(.55,.38,.20,1))
+    elseif has("СЏС‰РёРє") then Ic.box(cx, cy, s, c4(.95,.70,.25,1), c4(.70,.45,.12,1))
+    elseif has("РєСЂС‹С€РµС‡") then Ic.cap(cx, cy, s, c4(.95,.30,.30,1), c4(1,1,1,.9))
+    elseif has("РїРѕРґР°СЂ") then Ic.gift(cx, cy, s, c4(1,.45,.78,1), dark)
+    elseif has("СЃРµСЂС‚РёС„РёРєР°С‚") then Ic.ticket(cx, cy, s, c4(.30,.80,1,1), dark)
+    elseif has("С‚Р°Р»РѕРЅ") then Ic.ticket(cx, cy, s, c4(1,.70,.30,1), dark)
     else Ic.diamond(cx, cy, s, c4(.45,.85,1,1), c4(.15,.35,.6,1)) end
 end
 
@@ -1079,7 +1086,7 @@ local function doClear()
     local f = io.open(logFile, 'w')
     if f then
         f:write(json.encode({})); f:close()
-        chat("{FF0000}| {FFFFFF}Klad Helper {FFFFFF}История очищена", -1)
+        chat("{FF0000}| {FFFFFF}Klad Helper {FFFFFF}РСЃС‚РѕСЂРёСЏ РѕС‡РёС‰РµРЅР°", -1)
         prepareDates()
         selectedDate = nil; histPage = 1
     end
@@ -1315,11 +1322,11 @@ local function drawSidebar()
     rectF(28, 276, 232, 392, A(.22, .85), 14)
     rectS(28, 276, 232, 392, A(.9, .35), 14, 1)
     Ic.cube(56, 306, 30, L(.55), A(.9), A(.55))
-    TX(84, 288, "Всего кладов:", L(.5, .95), F.s)
+    TX(84, 288, "Р’СЃРµРіРѕ РєР»Р°РґРѕРІ:", L(.5, .95), F.s)
     TX(84, 304, tostring(totalChestsAll), W(1), F.h)
     line(44, 334, 216, 334, A(1, .2), 1)
     Ic.gift(56, 362, 28, L(.55), A(.22))
-    TX(84, 342, "Получено наград:", L(.5, .95), F.s)
+    TX(84, 342, "РџРѕР»СѓС‡РµРЅРѕ РЅР°РіСЂР°Рґ:", L(.5, .95), F.s)
     TX(84, 358, tostring(totalItemsAll), W(1), F.h)
 
     local function stat(y, label, on, onT, offT)
@@ -1328,9 +1335,9 @@ local function drawSidebar()
         TX(50, y, label, L(.5, .9), F.s)
         TXR(226, y, on and onT or offT, c, F.s)
     end
-    stat(408, "Автосбор", autoSelectEnabled.v, "ВКЛ", "ВЫКЛ")
-    stat(432, "Метки на карте", kladPointsActive, "ВКЛ", "ВЫКЛ")
-    stat(456, "Сундук сейчас", isKladChest, "открыт", "нет")
+    stat(408, "РђРІС‚РѕСЃР±РѕСЂ", autoSelectEnabled.v, "Р’РљР›", "Р’Р«РљР›")
+    stat(432, "РњРµС‚РєРё РЅР° РєР°СЂС‚Рµ", kladPointsActive, "Р’РљР›", "Р’Р«РљР›")
+    stat(456, "РЎСѓРЅРґСѓРє СЃРµР№С‡Р°СЃ", isKladChest, "РѕС‚РєСЂС‹С‚", "РЅРµС‚")
 
     line(40, 488, 220, 488, A(1, .25), 1)
     local bw1 = TS("By ", F.b)
@@ -1351,16 +1358,16 @@ local function drawSidebar()
     if hov then line(tx0 + 28, 549, tx0 + 28 + ttw, 549, L(.5), 1) end
     if clicked then
         pcall(imgui.SetClipboardText, 'https://t.me/edward_scripts')
-        chat("{FF0000}| {FFFFFF}Klad Helper {FFFFFF}Ссылка скопирована: {c0c0c0}t.me/edward_scripts")
+        chat("{FF0000}| {FFFFFF}Klad Helper {FFFFFF}РЎСЃС‹Р»РєР° СЃРєРѕРїРёСЂРѕРІР°РЅР°: {c0c0c0}t.me/edward_scripts")
     end
 end
 
 local TABS = {
-    { "История",   Ic.clock },
-    { "Автосбор",  Ic.bolt  },
-    { "Награды",   Ic.gift  },
-    { "Карта",     Ic.pin   },
-    { "Настройки", Ic.gear  },
+    { "РСЃС‚РѕСЂРёСЏ",   Ic.clock },
+    { "РђРІС‚РѕСЃР±РѕСЂ",  Ic.bolt  },
+    { "РќР°РіСЂР°РґС‹",   Ic.gift  },
+    { "РљР°СЂС‚Р°",     Ic.pin   },
+    { "РќР°СЃС‚СЂРѕР№РєРё", Ic.gear  },
 }
 
 local function drawTabs()
@@ -1405,9 +1412,9 @@ end
 
 local function drawHistory()
     if selectedDate == nil then
-        header(Ic.clock, "История кладов", "Здесь отображается ваша история полученных наград")
+        header(Ic.clock, "РСЃС‚РѕСЂРёСЏ РєР»Р°РґРѕРІ", "Р—РґРµСЃСЊ РѕС‚РѕР±СЂР°Р¶Р°РµС‚СЃСЏ РІР°С€Р° РёСЃС‚РѕСЂРёСЏ РїРѕР»СѓС‡РµРЅРЅС‹С… РЅР°РіСЂР°Рґ")
         if confirmClear and os.clock() - confirmClearAt > 3 then confirmClear = false end
-        if pill("##clear", 762, 100, 206, 44, confirmClear and "Точно очистить?" or "Очистить историю",
+        if pill("##clear", 762, 100, 206, 44, confirmClear and "РўРѕС‡РЅРѕ РѕС‡РёСЃС‚РёС‚СЊ?" or "РћС‡РёСЃС‚РёС‚СЊ РёСЃС‚РѕСЂРёСЋ",
                 Ic.trash, confirmClear and 'red' or 'pink') then
             if confirmClear then doClear(); confirmClear = false
             else confirmClear = true; confirmClearAt = os.clock() end
@@ -1418,8 +1425,8 @@ local function drawHistory()
         histPage = math.min(math.max(histPage, 1), pages)
         if #allDates == 0 then
             Ic.cube(622, 282, 64, L(.4, .5), A(.8, .5), A(.5, .5))
-            TXC(622, 336, "Пока нет записей", L(.6), F.h)
-            TXC(622, 374, "Откройте клад — и история появится здесь", L(.4, .85), F.reg)
+            TXC(622, 336, "РџРѕРєР° РЅРµС‚ Р·Р°РїРёСЃРµР№", L(.6), F.h)
+            TXC(622, 374, "РћС‚РєСЂРѕР№С‚Рµ РєР»Р°Рґ вЂ” Рё РёСЃС‚РѕСЂРёСЏ РїРѕСЏРІРёС‚СЃСЏ Р·РґРµСЃСЊ", L(.4, .85), F.reg)
         end
         local today = os.date('%d.%m.%Y')
         for i = 1, PER do
@@ -1436,12 +1443,12 @@ local function drawHistory()
             local dw = TS(date, F.b)
             if date == today then
                 rectF(350 + dw, y + 12, 350 + dw + 70, y + 34, A(.6, .9), 8)
-                TXC(350 + dw + 35, y + 14, "Сегодня", W(1), F.s)
+                TXC(350 + dw + 35, y + 14, "РЎРµРіРѕРґРЅСЏ", W(1), F.s)
             end
             Ic.cube(580, y + 23, 22, L(.55), A(.9), A(.55))
-            TXM(600, y + 23, "Кладов: " .. st.chests, L(.65), F.reg)
+            TXM(600, y + 23, "РљР»Р°РґРѕРІ: " .. st.chests, L(.65), F.reg)
             Ic.gift(752, y + 23, 22, L(.55), A(.18))
-            TXM(772, y + 23, "Предметов: " .. st.totalItems, L(.65), F.reg)
+            TXM(772, y + 23, "РџСЂРµРґРјРµС‚РѕРІ: " .. st.totalItems, L(.65), F.reg)
             Ic.chevR(948, y + 23, 20, L(.4 + .4*e))
             if clicked then
                 selectedDate = date; detailPage = 1
@@ -1450,8 +1457,8 @@ local function drawHistory()
                 table.sort(detailItems, function(a, b) return a.count > b.count end)
             end
         end
-        local d = footer("Всего собрано кладов: " .. totalChestsAll,
-            "Вы получаете награды за найденные клады на карте.", histPage, pages)
+        local d = footer("Р’СЃРµРіРѕ СЃРѕР±СЂР°РЅРѕ РєР»Р°РґРѕРІ: " .. totalChestsAll,
+            "Р’С‹ РїРѕР»СѓС‡Р°РµС‚Рµ РЅР°РіСЂР°РґС‹ Р·Р° РЅР°Р№РґРµРЅРЅС‹Рµ РєР»Р°РґС‹ РЅР° РєР°СЂС‚Рµ.", histPage, pages)
         histPage = histPage + d
     else
         local st = dateStats[selectedDate]
@@ -1461,8 +1468,8 @@ local function drawHistory()
         rectS(276, 98, 324, 146, A(1.2, .6), 14, 1.2)
         Ic.back(300, 122, 26, L(.6))
         if clicked then selectedDate = nil; return end
-        TX(342, 98, "Клады за " .. selectedDate, W(1), F.h)
-        TX(342, 130, "Кладов: " .. st.chests .. "   |   Предметов: " .. st.totalItems, L(.45, .9), F.s)
+        TX(342, 98, "РљР»Р°РґС‹ Р·Р° " .. selectedDate, W(1), F.h)
+        TX(342, 130, "РљР»Р°РґРѕРІ: " .. st.chests .. "   |   РџСЂРµРґРјРµС‚РѕРІ: " .. st.totalItems, L(.45, .9), F.s)
 
         local PER = 6
         local pages = math.max(1, math.ceil(#detailItems / PER))
@@ -1483,21 +1490,21 @@ local function drawHistory()
             rectF(600, y + 20, 600 + math.max(6, 280 * it.count / maxc), y + 26, A(1.2), 3)
             TXR(950, y + 12, "x" .. it.count, L(.4), F.b)
         end
-        local d = footer("Всего предметов: " .. st.totalItems, "Дата: " .. selectedDate, detailPage, pages)
+        local d = footer("Р’СЃРµРіРѕ РїСЂРµРґРјРµС‚РѕРІ: " .. st.totalItems, "Р”Р°С‚Р°: " .. selectedDate, detailPage, pages)
         detailPage = detailPage + d
     end
 end
 
 local function drawAuto()
-    header(Ic.bolt, "Автосбор призов", "Автоматически забирает призы из клада по вашему фильтру")
+    header(Ic.bolt, "РђРІС‚РѕСЃР±РѕСЂ РїСЂРёР·РѕРІ", "РђРІС‚РѕРјР°С‚РёС‡РµСЃРєРё Р·Р°Р±РёСЂР°РµС‚ РїСЂРёР·С‹ РёР· РєР»Р°РґР° РїРѕ РІР°С€РµРјСѓ С„РёР»СЊС‚СЂСѓ")
     local on = autoSelectEnabled.v
-    TXR(910, 112, on and "Включён" or "Выключен", on and GC(1) or RC(1), F.b)
+    TXR(910, 112, on and "Р’РєР»СЋС‡С‘РЅ" or "Р’С‹РєР»СЋС‡РµРЅ", on and GC(1) or RC(1), F.b)
     if switchBtn("##autoTg", 922, 110, on) then autoSelectEnabled.v = not autoSelectEnabled.v; settingsDirty = true end
 
     local chips = {
-        { Ic.bolt, "Режим", on and "Активен" or "Отключён", on },
-        { Ic.gift, "В фильтре", enabledCount() .. " из " .. #ITEMS_LIST, true },
-        { Ic.cube, "Клад сейчас", (mountainMenuActive and isKladChest) and "Открыт" or "Ожидание", mountainMenuActive and isKladChest },
+        { Ic.bolt, "Р РµР¶РёРј", on and "РђРєС‚РёРІРµРЅ" or "РћС‚РєР»СЋС‡С‘РЅ", on },
+        { Ic.gift, "Р’ С„РёР»СЊС‚СЂРµ", enabledCount() .. " РёР· " .. #ITEMS_LIST, true },
+        { Ic.cube, "РљР»Р°Рґ СЃРµР№С‡Р°СЃ", (mountainMenuActive and isKladChest) and "РћС‚РєСЂС‹С‚" or "РћР¶РёРґР°РЅРёРµ", mountainMenuActive and isKladChest },
     }
     for i, c in ipairs(chips) do
         local x = 276 + (i - 1) * 235
@@ -1513,29 +1520,29 @@ local function drawAuto()
         TX(x + 64, 194, c[3], c[4] and W(1) or L(.6), F.b)
     end
 
-    card(276, 242, 340, 236, "Тайминг сбора")
-    TX(292, 282, "Задержка перед сбором", L(.5, .95), F.reg)
-    TXR(600, 282, cfg.startDelay .. " мс", W(1), F.b)
+    card(276, 242, 340, 236, "РўР°Р№РјРёРЅРі СЃР±РѕСЂР°")
+    TX(292, 282, "Р—Р°РґРµСЂР¶РєР° РїРµСЂРµРґ СЃР±РѕСЂРѕРј", L(.5, .95), F.reg)
+    TXR(600, 282, cfg.startDelay .. " РјСЃ", W(1), F.b)
     local v, ch = slider("##sd", 292, 322, 308, cfg.startDelay, 100, 2000)
     if ch then cfg.startDelay = math.floor(v / 50 + .5) * 50; settingsDirty = true end
-    TX(292, 342, "Пауза между призами", L(.5, .95), F.reg)
-    TXR(600, 342, cfg.pickDelay .. " мс", W(1), F.b)
+    TX(292, 342, "РџР°СѓР·Р° РјРµР¶РґСѓ РїСЂРёР·Р°РјРё", L(.5, .95), F.reg)
+    TXR(600, 342, cfg.pickDelay .. " РјСЃ", W(1), F.b)
     v, ch = slider("##pd", 292, 382, 308, cfg.pickDelay, 50, 1000)
     if ch then cfg.pickDelay = math.floor(v / 10 + .5) * 10; settingsDirty = true end
-    if pill("##all", 292, 418, 148, 40, "Забрать все", Ic.check, 'green') then
+    if pill("##all", 292, 418, 148, 40, "Р—Р°Р±СЂР°С‚СЊ РІСЃРµ", Ic.check, 'green') then
         for _, name in ipairs(ITEMS_LIST) do itemFilter[name] = true end; saveFilter()
     end
-    if pill("##none", 452, 418, 148, 40, "Пропустить", nil, 'red') then
+    if pill("##none", 452, 418, 148, 40, "РџСЂРѕРїСѓСЃС‚РёС‚СЊ", nil, 'red') then
         for _, name in ipairs(ITEMS_LIST) do itemFilter[name] = false end; saveFilter()
     end
 
     local live = #currentChestItems > 0
     local list = live and currentChestItems or lastChestItems
-    card(628, 242, 340, 236, live and "Текущий клад" or "Последний клад")
+    card(628, 242, 340, 236, live and "РўРµРєСѓС‰РёР№ РєР»Р°Рґ" or "РџРѕСЃР»РµРґРЅРёР№ РєР»Р°Рґ")
     if #list == 0 then
         Ic.cube(798, 336, 46, L(.4, .5), A(.8, .5), A(.5, .5))
-        TXC(798, 376, "Пока пусто", L(.55), F.b)
-        TXC(798, 400, "Откройте клад — призы появятся здесь", L(.4, .85), F.s)
+        TXC(798, 376, "РџРѕРєР° РїСѓСЃС‚Рѕ", L(.55), F.b)
+        TXC(798, 400, "РћС‚РєСЂРѕР№С‚Рµ РєР»Р°Рґ вЂ” РїСЂРёР·С‹ РїРѕСЏРІСЏС‚СЃСЏ Р·РґРµСЃСЊ", L(.4, .85), F.s)
     else
         for i = 1, math.min(5, #list) do
             local it = list[i]
@@ -1545,14 +1552,14 @@ local function drawAuto()
             TXM(684, y + 16, fit(it.name, 190, F.reg), W(1), F.reg)
             TXR(942, y + 7, "x" .. it.count, L(.4), F.b)
         end
-        if #list > 5 then TXR(954, 466 - 12, "и ещё " .. (#list - 5), L(.4, .8), F.s) end
+        if #list > 5 then TXR(954, 466 - 12, "Рё РµС‰С‘ " .. (#list - 5), L(.4, .8), F.s) end
     end
-    footer("Сессия: открыто кладов " .. sessionChests .. ", предметов " .. sessionItems,
-        "Автосбор забирает только призы, отмеченные во вкладке «Награды».")
+    footer("РЎРµСЃСЃРёСЏ: РѕС‚РєСЂС‹С‚Рѕ РєР»Р°РґРѕРІ " .. sessionChests .. ", РїСЂРµРґРјРµС‚РѕРІ " .. sessionItems,
+        "РђРІС‚РѕСЃР±РѕСЂ Р·Р°Р±РёСЂР°РµС‚ С‚РѕР»СЊРєРѕ РїСЂРёР·С‹, РѕС‚РјРµС‡РµРЅРЅС‹Рµ РІРѕ РІРєР»Р°РґРєРµ В«РќР°РіСЂР°РґС‹В».")
 end
 
 local function drawRewards()
-    header(Ic.gift, "Награды клада", "Отметьте призы для автосбора")
+    header(Ic.gift, "РќР°РіСЂР°РґС‹ РєР»Р°РґР°", "РћС‚РјРµС‚СЊС‚Рµ РїСЂРёР·С‹ РґР»СЏ Р°РІС‚РѕСЃР±РѕСЂР°")
 
     rectF(700, 102, 968, 142, A(.18, .95), 14)
     rectS(700, 102, 968, 142, A(1, .4), 14, 1)
@@ -1570,24 +1577,24 @@ local function drawRewards()
     if pfs then imgui.PopFont() end
     local searchStr = ffi.string(searchBuf)
     if searchStr == "" and not imgui.IsItemActive() then
-        TXM(752, 122, "Поиск награды...", L(.3, .7), F.reg)
+        TXM(752, 122, "РџРѕРёСЃРє РЅР°РіСЂР°РґС‹...", L(.3, .7), F.reg)
     end
     local needle = encoding.UTF8:decode(searchStr)
 
-    if pill("##allr", 276, 156, 150, 36, "Забрать все", Ic.check, 'green') then
+    if pill("##allr", 276, 156, 150, 36, "Р—Р°Р±СЂР°С‚СЊ РІСЃРµ", Ic.check, 'green') then
         for _, name in ipairs(ITEMS_LIST) do itemFilter[name] = true end; saveFilter()
     end
-    if pill("##nonr", 438, 156, 170, 36, "Пропустить все", Ic.close, 'red') then
+    if pill("##nonr", 438, 156, 170, 36, "РџСЂРѕРїСѓСЃС‚РёС‚СЊ РІСЃРµ", Ic.close, 'red') then
         for _, name in ipairs(ITEMS_LIST) do itemFilter[name] = false end; saveFilter()
     end
-    TXR(968, 164, "Выбрано: " .. enabledCount() .. " / " .. #ITEMS_LIST, L(.5, .95), F.b)
+    TXR(968, 164, "Р’С‹Р±СЂР°РЅРѕ: " .. enabledCount() .. " / " .. #ITEMS_LIST, L(.5, .95), F.b)
 
     local filtered = {}
     for _, name in ipairs(ITEMS_LIST) do if matchItem(name, needle) then table.insert(filtered, name) end end
     local PER = 10
     local pages = math.max(1, math.ceil(#filtered / PER))
     rewardPage = math.min(math.max(rewardPage, 1), pages)
-    if #filtered == 0 then TXC(622, 320, "Ничего не найдено", L(.5), F.h) end
+    if #filtered == 0 then TXC(622, 320, "РќРёС‡РµРіРѕ РЅРµ РЅР°Р№РґРµРЅРѕ", L(.5), F.h) end
     for i = 1, PER do
         local name = filtered[(rewardPage - 1) * PER + i]
         if not name then break end
@@ -1602,26 +1609,26 @@ local function drawRewards()
         rectS(x + 8, y + 8, x + 42, y + 42, A(1, .3), 10, 1)
         itemIcon(name, x + 25, y + 25, 22)
         TX(x + 54, y + 7, fit(name, 212, F.b), on and W(1) or L(.35, .8), F.b)
-        TX(x + 54, y + 28, on and "Забирать" or "Пропуск", on and GC(1) or RC(.9), F.s)
+        TX(x + 54, y + 28, on and "Р—Р°Р±РёСЂР°С‚СЊ" or "РџСЂРѕРїСѓСЃРє", on and GC(1) or RC(.9), F.s)
         drawSwitch("##rwsw" .. i, x + 282, y + 13, on)
         if clicked then itemFilter[name] = not on; saveFilter() end
     end
-    local d = footer("Выбрано призов: " .. enabledCount() .. " из " .. #ITEMS_LIST,
-        "Не отмеченные призы автосбор пропускает.", rewardPage, pages)
+    local d = footer("Р’С‹Р±СЂР°РЅРѕ РїСЂРёР·РѕРІ: " .. enabledCount() .. " РёР· " .. #ITEMS_LIST,
+        "РќРµ РѕС‚РјРµС‡РµРЅРЅС‹Рµ РїСЂРёР·С‹ Р°РІС‚РѕСЃР±РѕСЂ РїСЂРѕРїСѓСЃРєР°РµС‚.", rewardPage, pages)
     rewardPage = rewardPage + d
 end
 
 local function drawMap()
-    header(Ic.pin, "Точки кладов", "Метки появляются прямо на месте нахождения кладов")
+    header(Ic.pin, "РўРѕС‡РєРё РєР»Р°РґРѕРІ", "РњРµС‚РєРё РїРѕСЏРІР»СЏСЋС‚СЃСЏ РїСЂСЏРјРѕ РЅР° РјРµСЃС‚Рµ РЅР°С…РѕР¶РґРµРЅРёСЏ РєР»Р°РґРѕРІ")
     local on = kladPointsActive
     rectF(738, 104, 968, 140, on and c4(.1, .3, .15, .8) or c4(.3, .1, .12, .8), 14)
     rectS(738, 104, 968, 140, on and GC(.7) or RC(.7), 14, 1.2)
-    dotText(756, 112, on, "Активно: " .. (#KLAD_COORDS - kladDoneCount) .. " меток", "Метки не активны")
+    dotText(756, 112, on, "РђРєС‚РёРІРЅРѕ: " .. (#KLAD_COORDS - kladDoneCount) .. " РјРµС‚РѕРє", "РњРµС‚РєРё РЅРµ Р°РєС‚РёРІРЅС‹")
 
     local acts = {
-        { "Включить",     "Создать метки",       Ic.pin,     GREEN },
-        { "Перезагрузить","Пересоздать заново",  Ic.refresh, { clamp01(P.ar*1.2 + .1), clamp01(P.ag*1.2 + .1), clamp01(P.ab*1.1 + .05) } },
-        { "Удалить",      "Убрать с карты",      Ic.trash,   RED },
+        { "Р’РєР»СЋС‡РёС‚СЊ",     "РЎРѕР·РґР°С‚СЊ РјРµС‚РєРё",       Ic.pin,     GREEN },
+        { "РџРµСЂРµР·Р°РіСЂСѓР·РёС‚СЊ","РџРµСЂРµСЃРѕР·РґР°С‚СЊ Р·Р°РЅРѕРІРѕ",  Ic.refresh, { clamp01(P.ar*1.2 + .1), clamp01(P.ag*1.2 + .1), clamp01(P.ab*1.1 + .05) } },
+        { "РЈРґР°Р»РёС‚СЊ",      "РЈР±СЂР°С‚СЊ СЃ РєР°СЂС‚С‹",      Ic.trash,   RED },
     }
     for i, a in ipairs(acts) do
         local x = 276 + (i - 1) * 235
@@ -1637,23 +1644,23 @@ local function drawMap()
         if clicked then
             if i == 1 then
                 if not kladPointsActive then spawnKladPickups()
-                else chat("{FF0000}| {FFFFFF}Klad Helper {FFFFFF}Метки уже активны! Используй Перезагрузить.", -1) end
+                else chat("{FF0000}| {FFFFFF}Klad Helper {FFFFFF}РњРµС‚РєРё СѓР¶Рµ Р°РєС‚РёРІРЅС‹! РСЃРїРѕР»СЊР·СѓР№ РџРµСЂРµР·Р°РіСЂСѓР·РёС‚СЊ.", -1) end
             elseif i == 2 then
                 resetCollected()
                 spawnKladPickups()
-                chat("{FF0000}| {FFFFFF}Klad Helper {FFFFFF}Метки перезагружены!", -1)
+                chat("{FF0000}| {FFFFFF}Klad Helper {FFFFFF}РњРµС‚РєРё РїРµСЂРµР·Р°РіСЂСѓР¶РµРЅС‹!", -1)
             else
                 if kladPointsActive then removeKladPickups()
-                else chat("{FF0000}| {FFFFFF}Klad Helper {FFFFFF}Нет активных меток для удаления.", -1) end
+                else chat("{FF0000}| {FFFFFF}Klad Helper {FFFFFF}РќРµС‚ Р°РєС‚РёРІРЅС‹С… РјРµС‚РѕРє РґР»СЏ СѓРґР°Р»РµРЅРёСЏ.", -1) end
             end
         end
     end
 
-    card(276, 260, 692, 150, "Как это работает")
+    card(276, 260, 692, 150, "РљР°Рє СЌС‚Рѕ СЂР°Р±РѕС‚Р°РµС‚")
     local lines = {
-        "Жёлтые маркеры ставятся на точках кладов, подобранные скрываются.",
-        "Нашли точку клада которой нет в скрипте? Введи /save и напиши нам — добавим!",
-        "Метки видны только локально (только тебе), другие игроки их не видят.",
+        "Р–С‘Р»С‚С‹Рµ РјР°СЂРєРµСЂС‹ СЃС‚Р°РІСЏС‚СЃСЏ РЅР° С‚РѕС‡РєР°С… РєР»Р°РґРѕРІ, РїРѕРґРѕР±СЂР°РЅРЅС‹Рµ СЃРєСЂС‹РІР°СЋС‚СЃСЏ.",
+        "РќР°С€Р»Рё С‚РѕС‡РєСѓ РєР»Р°РґР° РєРѕС‚РѕСЂРѕР№ РЅРµС‚ РІ СЃРєСЂРёРїС‚Рµ? Р’РІРµРґРё /save Рё РЅР°РїРёС€Рё РЅР°Рј вЂ” РґРѕР±Р°РІРёРј!",
+        "РњРµС‚РєРё РІРёРґРЅС‹ С‚РѕР»СЊРєРѕ Р»РѕРєР°Р»СЊРЅРѕ (С‚РѕР»СЊРєРѕ С‚РµР±Рµ), РґСЂСѓРіРёРµ РёРіСЂРѕРєРё РёС… РЅРµ РІРёРґСЏС‚.",
     }
     for i, t in ipairs(lines) do
         local y = 296 + (i - 1) * 27
@@ -1661,13 +1668,13 @@ local function drawMap()
         TX(314, y, t, L(.5, .95), F.reg)
     end
 
-    footer("Осталось точек: " .. (#KLAD_COORDS - kladDoneCount) .. " из " .. #KLAD_COORDS, "Метки видны только вам — другие игроки их не видят.")
+    footer("РћСЃС‚Р°Р»РѕСЃСЊ С‚РѕС‡РµРє: " .. (#KLAD_COORDS - kladDoneCount) .. " РёР· " .. #KLAD_COORDS, "РњРµС‚РєРё РІРёРґРЅС‹ С‚РѕР»СЊРєРѕ РІР°Рј вЂ” РґСЂСѓРіРёРµ РёРіСЂРѕРєРё РёС… РЅРµ РІРёРґСЏС‚.")
 end
 
 local scaleDraft = nil
 local function drawSettings()
-    header(Ic.gear, "Настройки", "Внешний вид меню и поведение скрипта")
-    if pill("##reset", 786, 100, 182, 44, "Сбросить", Ic.refresh, 'accent') then
+    header(Ic.gear, "РќР°СЃС‚СЂРѕР№РєРё", "Р’РЅРµС€РЅРёР№ РІРёРґ РјРµРЅСЋ Рё РїРѕРІРµРґРµРЅРёРµ СЃРєСЂРёРїС‚Р°")
+    if pill("##reset", 786, 100, 182, 44, "РЎР±СЂРѕСЃРёС‚СЊ", Ic.refresh, 'accent') then
         setAccentRGB(PRESETS[1][2], PRESETS[1][3], PRESETS[1][4])
         cfg.alpha, cfg.startDelay, cfg.pickDelay = 0.97, 400, 150
         cfg.chatNotify, cfg.anim, cfg.glow = true, true, true
@@ -1676,8 +1683,8 @@ local function drawSettings()
         markDirty()
     end
 
-    card(276, 160, 340, 318, "Цвет меню")
-    TX(292, 196, "Готовые темы", L(.5, .95), F.s)
+    card(276, 160, 340, 318, "Р¦РІРµС‚ РјРµРЅСЋ")
+    TX(292, 196, "Р“РѕС‚РѕРІС‹Рµ С‚РµРјС‹", L(.5, .95), F.s)
     for i, p in ipairs(PRESETS) do
         local cx, cy = 308 + (i - 1) * 38, 232
         local clicked, hov = hit("##pr" .. i, cx - 15, cy - 15, 30, 30)
@@ -1687,7 +1694,7 @@ local function drawSettings()
         if sel then circS(cx, cy, 17, W(.95), 2, 24) end
         if clicked then setAccentRGB(p[2], p[3], p[4]); markDirty() end
     end
-    TX(292, 262, "Оттенок", L(.5, .95), F.s)
+    TX(292, 262, "РћС‚С‚РµРЅРѕРє", L(.5, .95), F.s)
     local N = 48
     for i = 0, N - 1 do
         local r, g, b = hsv2rgb(i / N, 1, 1)
@@ -1703,11 +1710,11 @@ local function drawSettings()
     circF(hx, 294, 9, W(1), 18)
     do local r, g, b = hsv2rgb(hsvState.h, 1, 1); circF(hx, 294, 6, c4(r, g, b, 1), 18) end
 
-    TX(292, 316, "Насыщенность", L(.5, .95), F.s)
+    TX(292, 316, "РќР°СЃС‹С‰РµРЅРЅРѕСЃС‚СЊ", L(.5, .95), F.s)
     TXR(600, 316, math.floor(hsvState.s * 100 + .5) .. "%", W(1), F.s)
     local v, ch = slider("##sat", 292, 348, 308, hsvState.s, 0.15, 1)
     if ch then hsvState.s = v; setAccentHSV(); markDirty() end
-    TX(292, 366, "Яркость", L(.5, .95), F.s)
+    TX(292, 366, "РЇСЂРєРѕСЃС‚СЊ", L(.5, .95), F.s)
     TXR(600, 366, math.floor(hsvState.v * 100 + .5) .. "%", W(1), F.s)
     v, ch = slider("##val", 292, 398, 308, hsvState.v, 0.45, 1)
     if ch then hsvState.v = v; setAccentHSV(); markDirty() end
@@ -1715,16 +1722,16 @@ local function drawSettings()
     circF(312, 444, 11, A(1), 20)
     circS(312, 444, 11, W(.8), 1.5, 20)
     TXM(334, 444, string.format("#%02X%02X%02X", math.floor(accent[1]*255 + .5), math.floor(accent[2]*255 + .5), math.floor(accent[3]*255 + .5)), W(1), F.b)
-    TXR(586, 436, "цвет меню", L(.4, .8), F.s)
+    TXR(586, 436, "С†РІРµС‚ РјРµРЅСЋ", L(.4, .8), F.s)
 
-    card(628, 160, 340, 318, "Окно и поведение")
-    TX(644, 196, "Прозрачность окна", L(.5, .95), F.s)
+    card(628, 160, 340, 318, "РћРєРЅРѕ Рё РїРѕРІРµРґРµРЅРёРµ")
+    TX(644, 196, "РџСЂРѕР·СЂР°С‡РЅРѕСЃС‚СЊ РѕРєРЅР°", L(.5, .95), F.s)
     TXR(952, 196, math.floor(cfg.alpha * 100 + .5) .. "%", W(1), F.s)
     v, ch = slider("##alpha", 644, 228, 308, cfg.alpha, 0.6, 1)
     if ch then cfg.alpha = v; markDirty() end
 
     local shown = scaleDraft or cfg.uiScale
-    TX(644, 246, "Масштаб меню", L(.5, .95), F.s)
+    TX(644, 246, "РњР°СЃС€С‚Р°Р± РјРµРЅСЋ", L(.5, .95), F.s)
     TXR(952, 246, math.floor(shown * 100 + .5) .. "%", W(1), F.s)
     v, ch = slider("##uiscale", 644, 278, 308, shown, 0.5, 1.6)
     if ch then scaleDraft = math.floor(v * 20 + .5) / 20 end
@@ -1733,9 +1740,9 @@ local function drawSettings()
         scaleDraft = nil
     end
     local rows = {
-        { "Анимации интерфейса", "anim" },
-        { "Свечение рамки",      "glow" },
-        { "Уведомления в чат",   "chatNotify" },
+        { "РђРЅРёРјР°С†РёРё РёРЅС‚РµСЂС„РµР№СЃР°", "anim" },
+        { "РЎРІРµС‡РµРЅРёРµ СЂР°РјРєРё",      "glow" },
+        { "РЈРІРµРґРѕРјР»РµРЅРёСЏ РІ С‡Р°С‚",   "chatNotify" },
     }
     for i, r in ipairs(rows) do
         local y = 298 + (i - 1) * 44
@@ -1745,9 +1752,9 @@ local function drawSettings()
     end
     local y = 430
     rectF(644, y, 952, y + 38, A(.12, .9), 12)
-    TXM(660, y + 19, "Автосбор призов", W(1), F.reg)
+    TXM(660, y + 19, "РђРІС‚РѕСЃР±РѕСЂ РїСЂРёР·РѕРІ", W(1), F.reg)
     if switchBtn("##cfgauto", 892, y + 7, autoSelectEnabled.v) then autoSelectEnabled.v = not autoSelectEnabled.v; settingsDirty = true end
-    footer("Настройки сохраняются автоматически", "Команда: /kh — открыть меню.")
+    footer("РќР°СЃС‚СЂРѕР№РєРё СЃРѕС…СЂР°РЅСЏСЋС‚СЃСЏ Р°РІС‚РѕРјР°С‚РёС‡РµСЃРєРё", "РљРѕРјР°РЅРґР°: /kh вЂ” РѕС‚РєСЂС‹С‚СЊ РјРµРЅСЋ.")
 end
 
 local function drawMainFrame()
@@ -1816,23 +1823,23 @@ local function stripColors(str) return (str:gsub("{%x%x%x%x%x%x}", "")) end
 function ev.onServerMessage(color, text)
     if type(text) ~= "string" then return end
     local clean = norm(stripColors(text))
-    if not clean:find("Добавлено в инвентарь:", 1, true) then return end
+    if not clean:find("Р”РѕР±Р°РІР»РµРЅРѕ РІ РёРЅРІРµРЅС‚Р°СЂСЊ:", 1, true) then return end
 
     local inChest = mountainMenuActive or isKladChest or (os.clock() - chestSeenAt < 12)
     if not inChest then return end
 
     local patterns = {
-        'чертёж%s*"([^"]+)"%s*%((%d+)%s*шт%)',    'чертёж%s*"([^"]+)"',
-        'предмет%s*"([^"]+)"%s*%((%d+)%s*шт%)',    'предмет%s*"([^"]+)"',
-        'аксессуар%s*"([^"]+)"%s*%((%d+)%s*шт%)',  'аксессуар%s*"([^"]+)"',
-        'ларец%s*"([^"]+)"%s*%((%d+)%s*шт%)',      'ларец%s*"([^"]+)"',
-        'ящик%s*"([^"]+)"%s*%((%d+)%s*шт%)',       'ящик%s*"([^"]+)"',
-        'одежда%s*"([^"]+)"',
-        'объект%s*"([^"]+)"',
-        'тех%. тюнинг%s*"([^"]+)"',
+        'С‡РµСЂС‚С‘Р¶%s*"([^"]+)"%s*%((%d+)%s*С€С‚%)',    'С‡РµСЂС‚С‘Р¶%s*"([^"]+)"',
+        'РїСЂРµРґРјРµС‚%s*"([^"]+)"%s*%((%d+)%s*С€С‚%)',    'РїСЂРµРґРјРµС‚%s*"([^"]+)"',
+        'Р°РєСЃРµСЃСЃСѓР°СЂ%s*"([^"]+)"%s*%((%d+)%s*С€С‚%)',  'Р°РєСЃРµСЃСЃСѓР°СЂ%s*"([^"]+)"',
+        'Р»Р°СЂРµС†%s*"([^"]+)"%s*%((%d+)%s*С€С‚%)',      'Р»Р°СЂРµС†%s*"([^"]+)"',
+        'СЏС‰РёРє%s*"([^"]+)"%s*%((%d+)%s*С€С‚%)',       'СЏС‰РёРє%s*"([^"]+)"',
+        'РѕРґРµР¶РґР°%s*"([^"]+)"',
+        'РѕР±СЉРµРєС‚%s*"([^"]+)"',
+        'С‚РµС…%. С‚СЋРЅРёРЅРі%s*"([^"]+)"',
 
-        'инвентарь:%s*[^"]-"([^"]+)"%s*%((%d+)%s*шт%)',
-        'инвентарь:%s*[^"]-"([^"]+)"',
+        'РёРЅРІРµРЅС‚Р°СЂСЊ:%s*[^"]-"([^"]+)"%s*%((%d+)%s*С€С‚%)',
+        'РёРЅРІРµРЅС‚Р°СЂСЊ:%s*[^"]-"([^"]+)"',
     }
     for _, pat in ipairs(patterns) do
         local name, count = clean:match(pat)
@@ -1862,7 +1869,7 @@ function main()
     end)
 
     chat(
-        "{FF0000}|{FFFF00} Klad Helper {FFFFFF}Загружен {c0c0c0}/kh {FF0000}By {00FFFF}Edward",
+        "{FF0000}|{FFFF00} Klad Helper {FFFFFF}Р—Р°РіСЂСѓР¶РµРЅ {c0c0c0}/kh {FF0000}By {00FFFF}Edward",
         -1
     )
 
@@ -1887,3 +1894,4 @@ function main()
 
     end
 end
+

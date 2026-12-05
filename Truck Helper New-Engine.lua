@@ -1,10 +1,39 @@
 script_name('Truck Helper')
 script_author('By Stalin')
-script_version('1.1-neom')
+script_version('1.1.2-neom')
 
 pcall(require, 'moonloader')
 pcall(require, 'sampfuncs')
 local sampev = require 'samp.events'
+local function currentPlayerCoordinates()
+    local ped = tonumber(PLAYER_PED)
+    if not ped or ped ~= ped or ped <= 0 or ped == math.huge then return nil end
+    if type(doesCharExist) ~= 'function' or type(getCharCoordinates) ~= 'function' then return nil end
+    local checked, exists = pcall(doesCharExist, ped)
+    if not checked or not exists or exists == 0 then return nil end
+    local ok, x, y, z = pcall(getCharCoordinates, ped)
+    if ok and type(x) == 'number' and type(y) == 'number' and type(z) == 'number'
+        and x == x and y == y and z == z then return x, y, z end
+end
+local function currentVehicleHandle()
+    local ped = tonumber(PLAYER_PED)
+    if not ped or ped ~= ped or ped <= 0 or ped == math.huge then return nil end
+    if type(doesCharExist) == 'function' then
+        local ok, exists = pcall(doesCharExist, ped)
+        if not ok or not exists then return nil end
+    end
+    if type(isCharInAnyCar) ~= 'function' or type(storeCarCharIsInNoSave) ~= 'function'
+        or type(doesVehicleExist) ~= 'function' then return nil end
+    local ok, inside = pcall(isCharInAnyCar, ped)
+    if not ok or not inside then return nil end
+    local fetched, vehicle = pcall(storeCarCharIsInNoSave, ped)
+    if not fetched then return nil end
+    vehicle = tonumber(vehicle)
+    if not vehicle or vehicle ~= vehicle or vehicle <= 0 or vehicle == math.huge then return nil end
+    local checked, exists = pcall(doesVehicleExist, vehicle)
+    if not checked or not exists then return nil end
+    return vehicle
+end
 -- NeoMLoader: RakNet-хуки (пакеты CEF) идут через RakLua; на MonetLoader его нет
 local NEOM = pcall(require, 'RakLua') and type(addEventHandler) == 'function'
 -- ==================================================================== 
@@ -1205,10 +1234,9 @@ do
     end
 
     local function currentVehicleModel()
-        local ok, m = pcall(function()
-            if isCharInAnyCar(PLAYER_PED) then return getCarModel(storeCarCharIsInNoSave(PLAYER_PED)) end
-            return 0
-        end)
+        local vehicle = currentVehicleHandle()
+        if not vehicle then return 0 end
+        local ok, m = pcall(getCarModel, vehicle)
         return (ok and type(m) == 'number') and m or 0
     end
 
@@ -2838,8 +2866,8 @@ do
         if a then
             if now - state.lastOdoAt >= 0.5 then
                 state.lastOdoAt = now
-                local ok, x, y = pcall(getCharCoordinates, PLAYER_PED)
-                if ok and x then
+                local x, y = currentPlayerCoordinates()
+                if x then
                     local step = 0
                     if state.lastPos then
                         local dx, dy = x - state.lastPos.x, y - state.lastPos.y
@@ -2848,6 +2876,9 @@ do
                     end
                     state.lastPos = {x = x, y = y}
                     if step < 1.5 then a.stillSince = a.stillSince or now else a.stillSince = nil end
+                else
+                    state.lastPos = nil
+                    a.stillSince = nil
                 end
             end
             if a.km > 0 and a.traveled / 1000 >= a.km - 0.05 and a.stillSince and now - a.stillSince >= 20
@@ -2899,9 +2930,9 @@ else
 end
 
 local function vehicleHealth()
-    local ok, hp = pcall(function()
-        if isCharInAnyCar(PLAYER_PED) then return getCarHealth(storeCarCharIsInNoSave(PLAYER_PED)) end
-    end)
+    local vehicle = currentVehicleHandle()
+    if not vehicle then return nil end
+    local ok, hp = pcall(getCarHealth, vehicle)
     if ok and type(hp) == 'number' then return hp end
     return nil
 end
