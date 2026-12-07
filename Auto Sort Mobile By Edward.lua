@@ -1,6 +1,6 @@
 script_name('Auto Sort By Edward')
 script_author('Edward')
-script_version('4.16')
+script_version('5.0')
 require 'lib.moonloader'
 pcall(require,'RakLua')
 
@@ -71,7 +71,7 @@ local function message(text)sampAddChatMessage(encoding.UTF8:decode('{FF8000}[Au
 local JS=[==[
 (function () {
     'use strict';
-    if (window.__edwardVisualSort && window.__edwardVisualSort.version === 48) return;
+    if (window.__edwardVisualSort && window.__edwardVisualSort.version === 51) return;
     if (window.__edwardVisualSort) window.__edwardVisualSort.dispose();
     if (window.__edwardWarehouseSort) window.__edwardWarehouseSort.dispose();
     var active = false, enabled = false, timer = null, button = null;
@@ -81,18 +81,88 @@ local JS=[==[
     try { savedPosition = JSON.parse(window.localStorage.getItem(positionKey)); } catch (_) {}
     if (!savedPosition) savedPosition = window.__edwardVisualSortPosition || null;
     if (savedPosition && (!Number.isFinite(savedPosition.x) || !Number.isFinite(savedPosition.y))) savedPosition = null;
+    var size = null;
+    function applySize(node) {
+        if (!node) return;
+        var style=node.style;
+        if (size) {
+            style.boxSizing='border-box';style.minWidth='0';style.minHeight='0';style.padding='0 4px';
+            style.width=size.w+'px';style.height=size.h+'px';style.fontSize=size.f+'px';
+            style.overflow='hidden';style.whiteSpace='nowrap';
+        } else {
+            style.boxSizing='';style.minWidth='108px';style.minHeight='38px';style.padding='7px 12px';
+            style.width=(node===button && style.position==='relative')?'100%':'auto';
+            style.height='';style.fontSize='14px';style.overflow='';style.whiteSpace='';
+        }
+    }
+    function setSize(value) {
+        var next=value?{w:Number(value.w),h:Number(value.h),f:Number(value.f)}:null;
+        if (JSON.stringify(next)===JSON.stringify(size)) return;
+        size=next;applySize(button);applySize(stackButton);applySize(depositButton);
+        if (savedPosition) applyPosition(); else positionStackButton();
+    }
+    function resetPosition() {
+        savedPosition=null;drag=null;delete window.__edwardVisualSortPosition;
+        try { window.localStorage.removeItem(positionKey); } catch (_) {}
+        Object.keys(extraKeys).forEach(function (kind) {
+            extra[kind]=null;
+            try { window.localStorage.removeItem(extraKeys[kind]); } catch (_) {}
+        });
+        if (button) button.remove();button=null;
+        ensureButton();positionStackButton();
+        if (enabled && button) button.textContent='\u0412\u0435\u0440\u043d\u0443\u0442\u044c';
+    }
+    var separate = true;
+    var extraKeys = {stack:'edward.visualSort.stackPosition.v1', deposit:'edward.visualSort.depositPosition.v1'};
+    var extra = {stack:null, deposit:null};
+    Object.keys(extraKeys).forEach(function (kind) {
+        try {
+            var value=JSON.parse(window.localStorage.getItem(extraKeys[kind]));
+            if (value && Number.isFinite(value.x) && Number.isFinite(value.y)) extra[kind]=value;
+        } catch (_) {}
+    });
+    function dragging(node) { return !!(drag && drag.moved && drag.node===node); }
+    function placeExtra(node, x, y) {
+        var view=viewport(), rect=node.getBoundingClientRect();
+        var w=rect.width||108, h=rect.height||38;
+        x=Math.max(0,Math.min(Math.max(0,view.w-w),x));
+        y=Math.max(0,Math.min(Math.max(0,view.h-h),y));
+        node.style.left=x+'px';node.style.top=y+'px';
+        return {x:x,y:y,w:w,h:h,view:view};
+    }
+    function applyExtra(node, kind) {
+        if (!separate || !extra[kind]) return false;
+        var view=viewport(), rect=node.getBoundingClientRect();
+        placeExtra(node, extra[kind].x*Math.max(0,view.w-(rect.width||108)), extra[kind].y*Math.max(0,view.h-(rect.height||38)));
+        return true;
+    }
+    function saveExtra(node, kind) {
+        var rect=node.getBoundingClientRect(), point=placeExtra(node,rect.left,rect.top);
+        extra[kind]={x:point.x/Math.max(1,point.view.w-point.w),y:point.y/Math.max(1,point.view.h-point.h)};
+        try { window.localStorage.setItem(extraKeys[kind],JSON.stringify(extra[kind])); } catch (_) {}
+    }
+    function freezeOthers(node) {
+        if (stackButton && stackButton!==node && !extra.stack) saveExtra(stackButton,'stack');
+        if (depositButton && depositButton!==node && !extra.deposit) saveExtra(depositButton,'deposit');
+        if (button && button!==node && !savedPosition) savePosition();
+    }
+    function setSeparate(value) {
+        value=!!value;
+        if (value===separate) return;
+        separate=value;drag=null;positionStackButton();
+    }
     function viewport() { return {w:Number(window.innerWidth)||1280, h:Number(window.innerHeight)||720}; }
     function place(x, y) {
         if (!button) return;
         if (button.parentElement!==document.body) document.body.appendChild(button);
         button.style.position='fixed';button.style.right='auto';button.style.bottom='auto';
-        button.style.width='auto';button.style.marginTop='0';
+        button.style.marginTop='0';applySize(button);
         var view=viewport(), rect=button.getBoundingClientRect();
         var w=rect.width||108, h=rect.height||38;
         x=Math.max(0,Math.min(Math.max(0,view.w-w),x));
         y=Math.max(0,Math.min(Math.max(0,view.h-h),y));
         button.style.position='fixed';button.style.right='auto';button.style.bottom='auto';
-        button.style.width='auto';button.style.marginTop='0';
+        button.style.marginTop='0';
         button.style.left=x+'px';button.style.top=y+'px';
         positionStackButton();
         return {x:x,y:y,w:w,h:h,view:view};
@@ -109,29 +179,33 @@ local JS=[==[
         window.__edwardVisualSortPosition=savedPosition;
         try { window.localStorage.setItem(positionKey,JSON.stringify(savedPosition)); } catch (_) {}
     }
-    function bindDrag(node) {
+    function bindDrag(node, kind) {
         node.addEventListener('pointerdown',function(e) {
             if (drag || e.isPrimary===false || (e.button!==undefined && e.button!==0)) return;
             suppressClick=false;
+            if (kind && !separate) return;
             var rect=node.getBoundingClientRect();
-            drag={id:e.pointerId,x:e.clientX,y:e.clientY,left:rect.left,top:rect.top,moved:false};
+            drag={node:node,id:e.pointerId,x:e.clientX,y:e.clientY,left:rect.left,top:rect.top,moved:false};
             try { node.setPointerCapture(e.pointerId); } catch (_) {}
             e.stopPropagation();
         });
+        function move(x,y) { if (kind) placeExtra(node,x,y); else place(x,y); }
         node.addEventListener('pointermove',function(e) {
-            if (!drag || e.pointerId!==drag.id) return;
+            if (!drag || drag.node!==node || e.pointerId!==drag.id) return;
             var dx=e.clientX-drag.x,dy=e.clientY-drag.y;
             if (!drag.moved && dx*dx+dy*dy<64) return;
+            if (!drag.moved && separate) freezeOthers(node);
             drag.moved=true;suppressClick=true;
-            place(drag.left+dx,drag.top+dy);
+            move(drag.left+dx,drag.top+dy);
             e.preventDefault();e.stopPropagation();
         });
         function end(e,cancelled) {
-            if (!drag || e.pointerId!==drag.id) return;
+            if (!drag || drag.node!==node || e.pointerId!==drag.id) return;
             var previous=drag;drag=null;
             if (previous.moved) {
                 suppressClick=true;
-                if (cancelled) place(previous.left,previous.top); else savePosition();
+                if (cancelled) move(previous.left,previous.top);
+                else if (kind) saveExtra(node,kind); else savePosition();
                 e.preventDefault();
             }
             try { node.releasePointerCapture(e.pointerId); } catch (_) {}
@@ -183,6 +257,13 @@ local JS=[==[
             var score = r.left * 4 + Math.min(occupied, 100);
             if (score > best) { best = score; result = {node:node, items:items}; }
         });
+        if (!result) {
+            document.querySelectorAll('.warehouse .inventory-grid__grid').forEach(function (node) {
+                if (result || !visible(node)) return;
+                var items = cells(node);
+                if (items.filter(function (item) { return !!image(item); }).length >= 2) result = {node:node, items:items};
+            });
+        }
         return result;
     }
     function priority(item) {
@@ -274,17 +355,57 @@ local JS=[==[
             button.style.width='100%';button.style.marginTop='8px';
             anchor.insertAdjacentElement('afterend',button);
         } else document.body.appendChild(button);
-        applyPosition();ensureStackButton();
+        applySize(button);applyPosition();ensureStackButton();
     }
     var stackButton=null,stackRunning=false;
     function positionStackButton() {
         if (!button || !stackButton) return;
-        var rect=button.getBoundingClientRect(),view=viewport();
-        var own=stackButton.getBoundingClientRect(),w=own.width||108,h=own.height||38;
-        stackButton.style.left=Math.max(0,Math.min(view.w-w,rect.left))+'px';
-        var top=rect.top+rect.height+5;
-        if (top+h>view.h) top=Math.max(0,rect.top-h-5);
-        stackButton.style.top=top+'px';
+        if (!dragging(stackButton) && !applyExtra(stackButton,'stack')) {
+            var rect=button.getBoundingClientRect(),view=viewport();
+            var own=stackButton.getBoundingClientRect(),w=own.width||108,h=own.height||38;
+            stackButton.style.left=Math.max(0,Math.min(view.w-w,rect.left))+'px';
+            var top=rect.top+rect.height+5;
+            if (top+h>view.h) top=Math.max(0,rect.top-h-5);
+            stackButton.style.top=top+'px';
+        }
+        positionDepositButton();
+    }
+    var depositButton=null,depositState={visible:false,running:false,count:0};
+    function positionDepositButton() {
+        if (!button || !stackButton || !depositButton) return;
+        if (dragging(depositButton) || applyExtra(depositButton,'deposit')) return;
+        var main=button.getBoundingClientRect(),view=viewport();
+        var stack=(separate && extra.stack)?main:stackButton.getBoundingClientRect();
+        var h=depositButton.getBoundingClientRect().height||38,w=depositButton.getBoundingClientRect().width||108;
+        var top=Math.max(main.bottom,stack.bottom)+5;
+        if (top+h>view.h) top=Math.max(0,Math.min(main.top,stack.top)-h-5);
+        depositButton.style.left=Math.max(0,Math.min(view.w-w,main.left))+'px';
+        depositButton.style.top=top+'px';
+    }
+    function ensureDepositButton() {
+        var wanted=active && button && stackButton && (depositState.visible || depositState.running);
+        if (!wanted) { if (depositButton) depositButton.remove();depositButton=null;return; }
+        if (!depositButton || !depositButton.isConnected) {
+            depositButton=document.createElement('button');
+            depositButton.id='edward-deposit-mobile';depositButton.type='button';
+            depositButton.style.cssText='position:fixed;z-index:2147483000;min-width:108px;min-height:38px;padding:7px 12px;border:1px solid #4ade80;border-radius:7px;background:#20232dee;color:white;font:bold 14px sans-serif;touch-action:none;user-select:none';
+            bindDrag(depositButton,'deposit');
+            depositButton.addEventListener('click',function(e) {
+                e.preventDefault();e.stopPropagation();
+                if (suppressClick) { suppressClick=false; return; }
+                if (window.cef && typeof window.cef.SendMessage==='function') window.cef.SendMessage('__edward_deposit_toggle',70);
+                
+            });
+            document.body.appendChild(depositButton);
+            applySize(depositButton);
+        }
+        var label=depositState.running?'\u0421\u0442\u043e\u043f':'\u0421\u043b\u043e\u0436\u0438\u0442\u044c'+(depositState.count?' ('+depositState.count+')':'');
+        if (depositButton.textContent!==label) depositButton.textContent=label;
+        positionDepositButton();
+    }
+    function setDepositState(state) {
+        depositState={visible:!!state.visible,running:!!state.running,count:Number(state.count)||0};
+        ensureDepositButton();
     }
     function ensureStackButton() {
         if (!active || !button || !document.body) return;
@@ -293,14 +414,19 @@ local JS=[==[
             stackButton.id='edward-stack-mobile';stackButton.type='button';
             stackButton.style.cssText='position:fixed;z-index:2147483000;min-width:108px;min-height:38px;padding:7px 12px;border:1px solid #00c8df;border-radius:7px;background:#20232dee;color:white;font:bold 14px sans-serif;cursor:pointer;touch-action:manipulation;pointer-events:auto;';
             stackButton.textContent=stackRunning?'\u0421\u0442\u043e\u043f':'\u0421\u0442\u0430\u043a\u0438';
+            stackButton.style.touchAction='none';stackButton.style.userSelect='none';
+            bindDrag(stackButton,'stack');
             stackButton.addEventListener('click',function(e) {
                 e.preventDefault();e.stopPropagation();
+                if (suppressClick) { suppressClick=false; return; }
                 if (window.cef && typeof window.cef.SendMessage==='function') window.cef.SendMessage('__edward_stack_toggle',70);
-                else stackButton.textContent='/vstack';
+                
             });
             document.body.appendChild(stackButton);
+            applySize(stackButton);
         }
         positionStackButton();
+        ensureDepositButton();
     }
     function setStackState(state) {
         stackRunning=!!state.running;
@@ -323,18 +449,23 @@ local JS=[==[
     observer.observe(document.documentElement, {subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['class','alt','src']});
     if (window.addEventListener) window.addEventListener('resize',applyPosition);
     window.__edwardVisualSort = {
-        version:48,
+        version:51,
         setOpen:function (value) {
             if (!value) {
                 active=false;enabled=false;drag=null;
                 if (timer!==null) { clearTimeout(timer);timer=null; }
                 stackRunning=false;if(stackButton)stackButton.remove();stackButton=null;
+                if(depositButton)depositButton.remove();depositButton=null;
                 restore();if (button) button.remove();button=null;
             } else { active=true;ensureButton();schedule(); }
         },
         sort:function () { if (active) { ensureButton();enabled=sortGrid(true); } },
         toggle:toggle,
         setStackState:setStackState,
+        setDepositState:setDepositState,
+        setSize:setSize,
+        setSeparate:setSeparate,
+        resetPosition:resetPosition,
         dispose:function () { this.setOpen(false);observer.disconnect();if(window.removeEventListener)window.removeEventListener('resize',applyPosition);delete window.__edwardVisualSort; }
     };
 })();
@@ -546,11 +677,58 @@ return M
 end)()
 local StackRunner=(function()
 local M={}
-local supported={[13]=true,[17]=true,[43]=true,[44]=true,[25]=true,[26]=true,[39]=true}
+local supported={[13]=true,[17]=true,[43]=true,[44]=true,[25]=true,[26]=true,[39]=true,[23]=true}
+local silent={[23]=true}
 function M.new(core,limits,clock,send,status)
-    local C={items={},max=0,running=false,waiting=nil,moves=0,total=0,nextAt=0,block=core.newBlock(),skipped=0}
+    local C={items={},max=0,running=false,waiting=nil,moves=0,total=0,nextAt=0,block=core.newBlock(),skipped=0,changed={},dirty=false}
+    local function copy(row,slot,amount)
+        local out={};for k,v in pairs(row)do out[k]=v end
+        out.slot=slot
+        if amount then
+            out.amount=amount
+            if out.text==nil or out.text=='' or tonumber(out.text)then out.text=amount>1 and string.format('%d',amount)or '' end
+        end
+        return out
+    end
+    local function empty(slot)return {slot=slot,available=1}end
+    local function apply(move)
+        local source,target=C.items[move.from],C.items[move.to]
+        if not source or not target or source.item~=move.item or target.item~=move.item
+            or tonumber(source.amount)~=move.sourceAmount or tonumber(target.amount)~=move.targetAmount then return false end
+        local left=move.sourceAmount-move.amount
+        C.items[move.from]=left>0 and copy(source,move.from,left)or empty(move.from)
+        C.items[move.to]=copy(target,move.to,move.targetAmount+move.amount)
+        C.changed[#C.changed+1]={type=move.type,items={C.items[move.from],C.items[move.to]}}
+        return true
+    end
+    function C.manual(from,to)
+        if not silent[C.type]then return end
+        local mine,other=tonumber(from.type)==C.type,tonumber(to.type)==C.type
+        if not mine and not other then return end
+        local a,b=tonumber(from.slot),tonumber(to.slot)
+        local source,target=a and C.items[a],b and C.items[b]
+        if not(mine and other and source and source.item and target)then C.dirty=true;return end
+        if a==b then return end
+        local have=tonumber(source.amount)or 1
+        local amount=tonumber(from.amount)or have
+        if not target.item then
+            if amount<have then C.items[a]=copy(source,a,have-amount);C.items[b]=copy(source,b,amount)
+            else C.items[a]=empty(a);C.items[b]=copy(source,b)end
+            return
+        end
+        local limit=tonumber(limits()[tostring(source.item)])
+        local have2=tonumber(target.amount)or 1
+        if limit and limit>1 and core.compatible(source,target)and have2<limit then
+            local moved=math.min(amount,have,limit-have2)
+            C.items[b]=copy(target,b,have2+moved)
+            C.items[a]=have>moved and copy(source,a,have-moved)or empty(a)
+        else
+            C.items[a]=copy(target,a);C.items[b]=copy(source,b)
+        end
+    end
     function C.stop(reason)
         local was=C.running
+        if C.waiting and C.waiting.sent and silent[C.waiting.type]then apply(C.waiting)end
         if C.waiting and not core.confirmed(C.waiting,C.items)then C.unsettled=C.waiting end
         C.running=false;C.waiting=nil
         if C.skipped>0 then reason=(reason or 'Остановлено')..' • отказов сервера: '..C.skipped end
@@ -558,7 +736,7 @@ function M.new(core,limits,clock,send,status)
     end
     function C.clear()
         if C.running then C.stop('Хранилище закрыто')end
-        C.items={};C.max=0;C.unsettled=nil;C.type=nil;C.block=core.newBlock();C.skipped=0
+        C.items={};C.max=0;C.dirty=false;C.changed={};C.unsettled=nil;C.type=nil;C.block=core.newBlock();C.skipped=0
     end
     function C.select(kind)
         kind=tonumber(kind)
@@ -579,6 +757,7 @@ function M.new(core,limits,clock,send,status)
             if (action==0 or action==2)and supported[kind]then
                 if not C.type or(action==0 and C.type~=kind and not C.running)then C.type=kind;C.items={} end
                 if C.type==kind then
+                C.dirty=false
                 local max=tonumber(data.max_slot)
                 if max and(max<1 or max>10000 or max%1~=0)then return end
                 local begins=false
@@ -601,6 +780,7 @@ function M.new(core,limits,clock,send,status)
     function C.start()
         if C.running then C.stop('Остановлено');return end
         if C.unsettled and not C.rejected('stale')then status(false,'Предыдущий перенос не подтверждён. Переоткройте хранилище.',C.moves,C.total,true);return end
+        if C.dirty then status(false,'Предметы переносились вручную. Переоткройте склад.',0,0,true);return end
         if C.max<1 then status(false,'Переоткройте хранилище, чтобы загрузить предметы',0,0,true);return end
         if not C.complete()then status(false,'Список ещё загружается',0,0,true);return end
         C.running=true;C.waiting=nil;C.moves=0;C.total=0;C.skipped=0;C.nextAt=clock()
@@ -627,6 +807,9 @@ function M.new(core,limits,clock,send,status)
         if not open then C.stop('Хранилище закрыто');return end
         local now=clock()
         if C.waiting then
+            if silent[C.waiting.type]and now>=C.waiting.assumeAt and not core.confirmed(C.waiting,C.items)then
+                apply(C.waiting)
+            end
             if core.confirmed(C.waiting,C.items)then
                 C.moves=C.moves+1;C.total=C.total+C.waiting.amount;C.waiting=nil;C.nextAt=now+100
                 status(true,'Объединение',C.moves,C.total,false)
@@ -638,10 +821,10 @@ function M.new(core,limits,clock,send,status)
         if now<C.nextAt then return end
         if not C.complete()then return end
         local move=core.next(C.items,limits(),C.block)
-        if not move then C.stop(C.moves>0 and 'Объединение завершено' or 'Нет совместимых неполных стаков');return end
-        C.waiting=move;move.type=C.type;move.deadline=now+6000
+        if not move then C.stop(C.moves>0 and(silent[C.type]and 'Объединение завершено. Переоткройте склад для проверки' or 'Объединение завершено') or 'Нет совместимых неполных стаков');return end
+        C.waiting=move;move.type=C.type;move.deadline=now+6000;move.assumeAt=now+900
         local ok,why=send(move)
-        if not ok then C.stop('Не удалось отправить перемещение: '..tostring(why))end
+        if not ok then C.stop('Не удалось отправить перемещение: '..tostring(why))else move.sent=true end
     end
     return C
 end
@@ -931,7 +1114,148 @@ return M
 
 end)()
 
+local Deposit=(function()
+local M={}
+local targets={[13]=true,[17]=true,[43]=true,[44]=true,[25]=true,[26]=true,[39]=true}
+local function amountOf(row)return tonumber(row.amount)or 1 end
+local function filled(row)return row~=nil and(tonumber(row.item)or 0)>0 end
+local function movable(row)
+    return filled(row)and tonumber(row.available)==1 and(tonumber(row.hold)or 0)==0
+        and(tonumber(row.is_use)or 0)==0 and(tonumber(row.blackout)or 0)==0
+end
+local function normal(row)
+    local out={};for k,v in pairs(row)do out[k]=v end
+    out.quality=out.quality or -1;out.hold=out.hold or 0;out.blackout=out.blackout or 0
+    out.custom_icon=out.custom_icon or false
+    if tonumber(out.is_use)==0 then out.is_use=nil end
+    return out
+end
+function M.new(core,limits,clock,send,status)
+    local C={bag={},seen={},running=false,waiting=nil,moves=0,nextAt=0}
+    function C.updateBag(records)
+        for _,record in ipairs(records)do
+            local data=type(record)=='table'and record.data
+            if type(data)=='table'and tonumber(data.type)==1 and(record.action==0 or record.action==2)and type(data.items)=='table'then
+                for _,row in ipairs(data.items)do
+                    local slot=type(row)=='table'and tonumber(row.slot)
+                    if slot then
+                        local old=C.bag[slot]
+                        if row.amount==nil and filled(row)and filled(old)and old.item==row.item then
+                            row.amount=old.amount;row.quality=row.quality or old.quality;row.text=row.text or old.text
+                        end
+                        C.bag[slot]=row;C.seen[slot]=(C.seen[slot]or 0)+1
+                    end
+                end
+            end
+        end
+    end
+    local function sortedSlots(items)
+        local out={};for slot in pairs(items)do out[#out+1]=slot end
+        table.sort(out);return out
+    end
+    local function stored(storage)
+        local ids={}
+        for _,row in pairs(storage.items)do if filled(row)then ids[tonumber(row.item)]=true end end
+        return ids
+    end
+    local function usable(storage)return storage~=nil and targets[storage.type]==true and storage.complete()end
+    function C.count(storage)
+        if not usable(storage)then return 0 end
+        local ids,n=stored(storage),0
+        for _,row in pairs(C.bag)do if movable(row)and ids[tonumber(row.item)]then n=n+1 end end
+        return n
+    end
+    function C.next(storage)
+        local places,full=sortedSlots(storage.items),false
+        for _,from in ipairs(sortedSlots(C.bag))do
+            local row=C.bag[from]
+            local id=movable(row)and tonumber(row.item)
+            if id and C.ids[id]and not C.skipSlot[from]and not C.skipItem[id]then
+                local known=tonumber(limits()[tostring(id)])
+                local limit=known or 1
+                local have=tonumber(row.amount)
+                local function plan(to,present)
+                    local cap=known and math.max(1,limit-present)or nil
+                    local ask=math.min(have or 100000,cap or have or 1)
+                    return {from=from,to=to,item=id,amount=ask,cap=cap,sourceAmount=have,targetAmount=present,seen=C.seen[from]}
+                end
+                if limit>1 then
+                    for _,to in ipairs(places)do
+                        local dest=storage.items[to]
+                        if filled(dest)and amountOf(dest)<limit and core.compatible(normal(dest),normal(row))then
+                            return plan(to,amountOf(dest))
+                        end
+                    end
+                end
+                for _,to in ipairs(places)do
+                    local dest=storage.items[to]
+                    if not filled(dest)and tonumber(dest.available)==1 then return plan(to,0)end
+                end
+                full=true
+            end
+        end
+        return nil,full
+    end
+    function C.stop(reason)
+        local was=C.running
+        C.running=false;C.waiting=nil
+        if was then status(reason or 'Остановлено',C.moves)end
+    end
+    function C.start(storage)
+        if C.running then C.stop('Остановлено');return end
+        if not usable(storage)then status('Откройте шкаф или багажник и дождитесь загрузки',0);return end
+        if C.count(storage)==0 then status('В инвентаре нет предметов, которые уже лежат в хранилище',0);return end
+        C.ids=stored(storage);C.skipSlot={};C.skipItem={};C.fails=0
+        C.running=true;C.waiting=nil;C.moves=0;C.nextAt=clock()
+    end
+    function C.rejected()
+        if not C.waiting then return end
+        C.skipItem[C.waiting.item]=true;C.waiting=nil;C.nextAt=clock()+400
+    end
+    function C.tick(open,storage)
+        if not C.running then return end
+        if not open or not targets[storage.type]then C.stop('Хранилище закрыто');return end
+        local now,move=clock(),C.waiting
+        if move then
+            if move.type~=storage.type then C.stop('Открыто другое хранилище');return end
+            local source,dest=C.bag[move.from],storage.items[move.to]
+            local left=C.seen[move.from]~=move.seen and(not filled(source)or tonumber(source.item)~=move.item
+                or move.sourceAmount==nil or amountOf(source)<move.sourceAmount)
+            local arrived=filled(dest)and tonumber(dest.item)==move.item and amountOf(dest)>move.targetAmount
+            if left and(arrived or now>=move.sentAt+1500)then
+                C.moves=C.moves+1;C.fails=0;C.waiting=nil;C.nextAt=now+350
+            elseif now>=move.deadline then
+                C.skipSlot[move.from]=true;C.fails=C.fails+1;C.waiting=nil;C.nextAt=now+350
+                if C.fails>=3 then C.stop('Сервер не подтверждает перенос. Переоткройте хранилище')end
+            end
+            return
+        end
+        if now<C.nextAt or not storage.complete()then return end
+        local following,full=C.next(storage)
+        if not following then
+            C.stop(full and 'В хранилище не хватило места' or 'Всё сложено')
+            return not full
+        end
+        following.type=storage.type;following.sentAt=now;following.deadline=now+6000
+        C.waiting=following
+        local ok,why=send(following)
+        if not ok then C.stop('Не удалось отправить перемещение: '..tostring(why))end
+    end
+    return C
+end
+return M
+end)()
+
+local function dialogMaximum(text)
+    text=tostring(text):gsub('{%x%x%x%x%x%x}','')
+    if not text:find('Введите количество',1,true)then return end
+    local number=text:match('Не более%s*([%d][%d%.,]*)')
+    if not number then return end
+    return tonumber((number:gsub('%D','')))
+end
+
 local inventory,warehouse,pending=false,false,false
+local deposit,dialogAnswer,depositRequest=nil,nil,false
 
 local stackCatalog,stackRunner
 local stackSending=false
@@ -943,8 +1267,8 @@ local function pushStackState(running,text,moves,total,announce)
     if Bridge then pcall(Bridge.execute,"if(window.__edwardVisualSort&&window.__edwardVisualSort.setStackState)window.__edwardVisualSort.setStackState("..json.encode(lastStackState)..");")end
     if announce then message(text..(moves>0 and(' • шагов: '..moves)or ''))end
 end
-local function sendStackMove(move)
-    local text='inventory.moveItem|'..assert(json.encode({from={slot=move.from,type=move.type,amount=move.amount},to={slot=move.to,type=move.type}}))
+local function sendMove(from,to)
+    local text='inventory.moveItem|'..assert(json.encode({from=from,to=to}))
     local bs=raknetNewBitStream()
     local ok,result=pcall(function()
         raknetBitStreamWriteInt8(bs,220);raknetBitStreamWriteInt8(bs,18)
@@ -954,13 +1278,134 @@ local function sendStackMove(move)
     stackSending=false;raknetDeleteBitStream(bs)
     return ok and result~=false,ok and result or tostring(result)
 end
+local function sendStackMove(move)
+    return sendMove({slot=move.from,type=move.type,amount=move.amount},{slot=move.to,type=move.type})
+end
+local function sendDepositMove(move)
+    return sendMove({slot=move.from,type=1,amount=move.amount},{slot=move.to,type=move.type})
+end
 function onReceiveRpc(id,bs)
-    if stackRunner and(stackRunner.waiting or stackRunner.unsettled)then
+    if (stackRunner and(stackRunner.waiting or stackRunner.unsettled))or(deposit and deposit.waiting)then
         local text=StackRejection.rpcText(id,bs)
         if text and StackRejection.matches(text,encoding)then
             stackRejectPending=true
         end
     end
+end
+
+local DEFAULT_SIZE={w=108,h=38,f=14}
+local LIMITS={w={60,400},h={24,160},f={8,40}}
+local buttonSize={w=DEFAULT_SIZE.w,h=DEFAULT_SIZE.h,f=DEFAULT_SIZE.f,custom=false,separate=true}
+local settingsPath
+local menuOpen,menuWasOpen,resetRequest,saveAt=nil,false,false,nil
+local function clampSize(key,value)
+    return math.max(LIMITS[key][1],math.min(LIMITS[key][2],math.floor(value+0.5)))
+end
+local function loadSize()
+    local f=io.open(settingsPath,'rb');if not f then return end
+    local raw=f:read('*a');f:close()
+    local ok,v=pcall(json.decode,raw)
+    if not ok or type(v)~='table'then return end
+    for key in pairs(LIMITS)do if tonumber(v[key])then buttonSize[key]=clampSize(key,tonumber(v[key]))end end
+    buttonSize.custom=v.custom==true
+    buttonSize.separate=v.separate~=false
+end
+local function saveSize()
+    local f=io.open(settingsPath,'wb');if not f then return end
+    f:write(json.encode(buttonSize));f:close()
+end
+local function sizeScript()
+    local mode='window.__edwardVisualSort.setSeparate('..tostring(buttonSize.separate)..');'
+    if not buttonSize.custom then return mode..'window.__edwardVisualSort.setSize(null);'end
+    return mode..string.format('window.__edwardVisualSort.setSize({w:%d,h:%d,f:%d});',buttonSize.w,buttonSize.h,buttonSize.f)
+end
+
+local function createMenu(imgui)
+    menuOpen=imgui.new.bool(false)
+    local values={w=imgui.new.int(buttonSize.w),h=imgui.new.int(buttonSize.h),f=imgui.new.int(buttonSize.f)}
+    local scale=MONET_DPI_SCALE or 1
+    local styled=false
+    local separate=imgui.new.bool(buttonSize.separate)
+    local function V(x,y)return imgui.ImVec2(x*scale,y*scale)end
+    local function color(hex,alpha)
+        return imgui.ImVec4(math.floor(hex/65536)%256/255,math.floor(hex/256)%256/255,hex%256/255,alpha or 1)
+    end
+    local function theme()
+        local style=imgui.GetStyle()
+        style.WindowRounding=14*scale;style.FrameRounding=8*scale;style.GrabRounding=8*scale
+        style.WindowBorderSize=1;style.GrabMinSize=22*scale
+        style.WindowPadding=V(16,14);style.FramePadding=V(8,8);style.ItemSpacing=V(8,8)
+        local c,C=style.Colors,imgui.Col
+        c[C.WindowBg]=color(0x171A22,0.97);c[C.Border]=color(0xFF445C,0.8)
+        c[C.Text]=color(0xF2F3F7);c[C.Separator]=color(0x333847)
+        c[C.FrameBg]=color(0x262B38);c[C.FrameBgHovered]=color(0x2F3545);c[C.FrameBgActive]=color(0x363D50)
+        c[C.SliderGrab]=color(0xFF445C);c[C.SliderGrabActive]=color(0xFF6B7E);c[C.CheckMark]=color(0xFF445C)
+        c[C.Button]=color(0x2B3040);c[C.ButtonHovered]=color(0x383F53);c[C.ButtonActive]=color(0xFF445C)
+    end
+    local function sync()for key,ptr in pairs(values)do ptr[0]=buttonSize[key]end end
+    local function changed()
+        buttonSize.custom=true;sync();pending=true;saveAt=getGameTimer()+700
+    end
+    local function accent(title,size,base,hover)
+        imgui.PushStyleColor(imgui.Col.Button,color(base))
+        imgui.PushStyleColor(imgui.Col.ButtonHovered,color(hover))
+        imgui.PushStyleColor(imgui.Col.ButtonActive,color(hover))
+        local clicked=imgui.Button(title,size)
+        imgui.PopStyleColor(3)
+        return clicked
+    end
+    local function row(title,key,step)
+        imgui.TextColored(color(0x9AA3B8),title)
+        if imgui.Button('-##'..key,V(42,34))then
+            buttonSize[key]=clampSize(key,buttonSize[key]-step);changed()
+        end
+        imgui.SameLine()
+        imgui.PushItemWidth(204*scale)
+        if imgui.SliderInt('##'..key,values[key],LIMITS[key][1],LIMITS[key][2])then
+            buttonSize[key]=clampSize(key,values[key][0]);changed()
+        end
+        imgui.PopItemWidth()
+        imgui.SameLine()
+        if imgui.Button('+##'..key,V(42,34))then
+            buttonSize[key]=clampSize(key,buttonSize[key]+step);changed()
+        end
+    end
+    local function zoom(k)
+        for key in pairs(LIMITS)do buttonSize[key]=clampSize(key,buttonSize[key]*k)end
+        changed()
+    end
+    imgui.OnFrame(function()return menuOpen[0]end,function()
+        if not styled then styled=true;theme()end
+        local screenW,screenH=getScreenResolution()
+        imgui.SetNextWindowPos(imgui.ImVec2(screenW/2,screenH/2),imgui.Cond.FirstUseEver,imgui.ImVec2(0.5,0.5))
+        imgui.Begin('##autosort',menuOpen,imgui.WindowFlags.AlwaysAutoResize+imgui.WindowFlags.NoTitleBar+imgui.WindowFlags.NoCollapse)
+        imgui.TextColored(color(0xFF8000),'AUTO SORT')
+        imgui.SameLine()
+        imgui.TextColored(color(0x00C8DF),'By Edward')
+        imgui.SameLine(290*scale)
+        if accent('X##close',V(34,28),0x7A2634,0xFF445C)then menuOpen[0]=false end
+        imgui.Separator()
+        row('Ширина кнопок','w',8)
+        row('Высота кнопок','h',4)
+        row('Размер текста','f',1)
+        imgui.Separator()
+        local half,full=V(150,38),V(308,38)
+        separate[0]=buttonSize.separate
+        if imgui.Checkbox('Кнопки по отдельности',separate)then
+            buttonSize.separate=separate[0];pending=true;saveAt=getGameTimer()
+        end
+        imgui.TextColored(color(0x9AA3B8),buttonSize.separate and 'Перетащите каждую кнопку пальцем' or 'Кнопки двигаются за «Сорт.»')
+        imgui.Separator()
+        if imgui.Button('Меньше',half)then zoom(0.9)end
+        imgui.SameLine()
+        if imgui.Button('Больше',half)then zoom(1.1)end
+        if accent('Сбросить размер',full,0x1D6F7C,0x00A7BB)then
+            for key,value in pairs(DEFAULT_SIZE)do buttonSize[key]=value end
+            buttonSize.custom=false;sync();pending=true;saveAt=getGameTimer()
+        end
+        if accent('Сбросить положение',full,0x7A2634,0xC9364A)then resetRequest=true end
+        imgui.End()
+    end)
 end
 
 local replay=false
@@ -982,9 +1427,18 @@ local function readText(bs,kind)
     pcall(raknetBitStreamResetReadPointer,bs)
     return ok and text or nil
 end
+local lastDeposit=''
+local function depositScript()
+    if not deposit or not stackRunner then return ''end
+    local open=inventory and warehouse
+    local count=open and deposit.count(stackRunner)or 0
+    local preview=menuOpen~=nil and menuOpen[0]and not open
+    return 'window.__edwardVisualSort.setDepositState('..json.encode({visible=count>0 or preview,running=deposit.running,count=count})..');'
+end
 local function execute(extra)
     if not Bridge then return false,bridgeProblem end
-    local code=JS..'\nwindow.__edwardVisualSort.setOpen('..tostring(inventory and warehouse)..');'..(extra or '')
+    local visible=(inventory and warehouse)or(menuOpen~=nil and menuOpen[0])
+    local code=JS..'\n'..sizeScript()..'window.__edwardVisualSort.setOpen('..tostring(visible and true or false)..');'..depositScript()..(extra or '')
     return Bridge.execute(code)
 end
 function onExitScript()
@@ -995,17 +1449,17 @@ function onExitScript()
 end
 function onReceivePacket(id,bs)
     if replay then return end
-    if id==32 or id==33 then inventory=false;warehouse=false;pending=true;if stackRunner then stackRunner.clear()end;return end
+    if id==32 or id==33 then inventory=false;warehouse=false;pending=true;if stackRunner then stackRunner.clear()end;if deposit then deposit.stop('Соединение потеряно');deposit.bag={}end;dialogAnswer=nil;return end
     if id~=220 then return end
     local text=readText(bs,17);if not text then return end
-    if stackRunner and(stackRunner.waiting or stackRunner.unsettled)then
+    if (stackRunner and(stackRunner.waiting or stackRunner.unsettled))or(deposit and deposit.waiting)then
         if StackRejection.matches(text,encoding)then
             stackRejectPending=true
         end
     end
     if stackRunner and text:find('event.inventory.playerInventory',1,true)then
         local raw=text:match('`(%[.*%])`')or text:match("'(%[.*%])'")
-        if raw then local ok,records=pcall(json.decode,raw);if ok and type(records)=='table'then stackRunner.update(records)end end
+        if raw then local ok,records=pcall(json.decode,raw);if ok and type(records)=='table'then stackRunner.update(records);if deposit then deposit.updateBag(records)end end end
     end
 
     if text:find('event.inventory.updateCharacterTab',1,true)then
@@ -1022,6 +1476,10 @@ function onSendPacket(id,bs)
     if replay or id~=220 then return end
     local text=readText(bs,18);if not text then return end
     if text=='__edward_stack_toggle'then stackRequest=true;return false end
+    if text=='__edward_deposit_toggle'then depositRequest=true;return false end
+    if deposit and deposit.running and not stackSending and (text:find('inventory.',1,true)==1 or text:find('clickOnBlock|',1,true)==1 or text=='inventoryClose')then
+        deposit.stop(text=='inventoryClose'and 'Хранилище закрыто' or 'Остановлено: ручное действие с предметом');dialogAnswer=nil
+    end
     if text:find('openWarehouse|',1,true)==1 then
         local data=json.decode(text:sub(#'openWarehouse|'+1))
         if stackRunner and type(data)=='table'and stackRunner.select(data.type)then
@@ -1029,6 +1487,17 @@ function onSendPacket(id,bs)
         end
     end
     if stackRunner and stackRunner.running and not stackSending and (text:find('inventory.',1,true)==1 or text:find('clickOnBlock|',1,true)==1)then stackRunner.stop('Остановлено: ручное действие с предметом')end
+    if stackRunner and not stackSending and text:find('inventory.',1,true)==1 then
+        local command,payload=text:match('^(inventory%.[%a]+)|(.*)$')
+        if command then
+            local ok,data=pcall(json.decode,payload)
+            if command=='inventory.moveItem'and ok and type(data)=='table'and type(data.from)=='table'and type(data.to)=='table'then
+                stackRunner.manual(data.from,data.to)
+            elseif stackRunner.type==23 and payload:find('"type"%s*:%s*23')then
+                stackRunner.dirty=true
+            end
+        end
+    end
 
     if text:match('^openWarehouse|.*"type"%s*:%s*13')then
         inventory=true;warehouse=true;pending=true
@@ -1061,31 +1530,101 @@ function main()
 
     local catalogDir=getWorkingDirectory()..'/config'
     pcall(createDirectory,catalogDir)
+    settingsPath=catalogDir..'/AutoSort_buttons.json'
+    loadSize()
     stackCatalog=StackCatalog.new(json,seedLimits,catalogDir,StackHTTP)
     stackRunner=StackRunner.new(stackCore,function()return stackCatalog.limits end,getGameTimer,sendStackMove,pushStackState)
+    deposit=Deposit.new(stackCore,function()return stackCatalog.limits end,getGameTimer,sendDepositMove,function(text,moves)
+        message(text..(moves>0 and(' • перенесено стаков: '..moves)or ''));pending=true
+    end)
+    local hooked,sampev=pcall(require,'samp.events')
+    if hooked then
+        local previous=sampev.onShowDialog
+        sampev.onShowDialog=function(id,style,title,button1,button2,text)
+            local move=(deposit.waiting)or(stackRunner.running and stackRunner.waiting)
+            if id==238 and move then
+                local ok,utf=pcall(function()return encoding.UTF8(text)end)
+                local maximum=ok and dialogMaximum(utf)
+                if maximum and maximum>0 then
+                    if move==deposit.waiting then move.amount=math.min(maximum,move.cap or maximum)
+                    else move.amount=math.min(move.amount,maximum)end
+                    local now=getGameTimer()
+                    move.deadline=now+6000;move.sentAt=now+250
+                    if move.assumeAt then move.assumeAt=now+1200 end
+                    dialogAnswer={id=id,value=string.format('%d',move.amount),at=now+250}
+                    return false
+                end
+            end
+            if previous then return previous(id,style,title,button1,button2,text)end
+        end
+    end
     local loaded,ui=pcall(require,'mimgui')
     if loaded and type(downloadUrlToFile)=='function'then
         ui.OnFrame(stackCatalog.pump,function()end)
         stackCatalog.request()
     end
-    sampRegisterChatCommand('vstack',function()stackRequest=true end)
+    if loaded then
+        local ok,why=pcall(createMenu,ui)
+        if not ok then menuOpen=nil;print('Auto Sort menu: '..tostring(why))end
+    end
+    local function toggleMenu()
+        if not menuOpen then message('Меню недоступно: не загружен mimgui.');return end
+        menuOpen[0]=not menuOpen[0]
+    end
+    sampRegisterChatCommand('sortmenu',toggleMenu)
+    sampRegisterChatCommand('smenu',toggleMenu)
 
-    sampRegisterChatCommand('vsort',function(arg)
-        if not inventory or not warehouse then message('Сначала откройте хранилище.');return end
-        local action=arg=='reset' and 'window.__edwardVisualSort.setOpen(false);window.__edwardVisualSort.setOpen(true);'or 'window.__edwardVisualSort.toggle();'
-        if not execute(action)then message('Не удалось подключиться к WebView клиента.')end
-    end)
-    message('Пробная версия 4.16 • /vstack — стак, /vsort — сортировка')
+    message('{00FF7F}Автосорт загружен {FFFFFF}• меню: {00C8DF}/sortmenu{FFFFFF} или {00C8DF}/smenu{FFFFFF} • либо откройте любое хранилище')
     while true do
-        wait(stackRunner and stackRunner.running and 15 or 100)
+        wait((stackRunner.running or deposit.running)and 15 or 100)
         stackCatalog.step()
-        if stackRejectPending then stackRejectPending=false;stackRunner.rejected('server message')end
+        if stackRejectPending then
+            stackRejectPending=false
+            if deposit.waiting then deposit.rejected()else stackRunner.rejected('server message')end
+        end
+        if dialogAnswer and getGameTimer()>=dialogAnswer.at then
+            sampSendDialogResponse(dialogAnswer.id,1,-1,dialogAnswer.value);dialogAnswer=nil
+        end
+        if depositRequest then
+            depositRequest=false
+            if not(inventory and warehouse)then message('Сначала откройте хранилище.')
+            elseif not hooked then message('Нужна библиотека samp.events для ввода количества.')
+            else
+                if stackRunner.running then stackRunner.stop('Остановлено')end
+                deposit.start(stackRunner);pending=true
+            end
+        end
         if stackRequest then
             stackRequest=false
+            if deposit.running then deposit.stop('Остановлено')end
             if inventory and warehouse then stackRunner.start()else message('Сначала откройте хранилище.')end
         end
         stackRunner.tick(inventory and warehouse)
+        if deposit.tick(inventory and warehouse,stackRunner)and not stackRunner.running
+            and stackCore.next(stackRunner.items,stackCatalog.limits,stackRunner.block)then
+            stackRunner.start()
+        end
+        local depositNow=depositScript()
+        if depositNow~=lastDeposit then lastDeposit=depositNow;pending=true end
+        if #stackRunner.changed>0 then
+            local changes=stackRunner.changed;stackRunner.changed={}
+            if Bridge and inventory and warehouse then
+                for _,change in ipairs(changes)do
+                    local payload=json.encode({{action=2,data={type=change.type,items=change.items}}})
+                    local converted,utf=pcall(function()return encoding.UTF8(payload)end)
+                    if converted then
+                        pcall(Bridge.execute,"window.executeEvent('event.inventory.playerInventory',"..json.encode(utf)..");")
+                    end
+                end
+            end
+        end
         local now=getGameTimer()
+        local shown=menuOpen~=nil and menuOpen[0]
+        if shown~=menuWasOpen then menuWasOpen=shown;pending=true end
+        if saveAt and now>=saveAt then saveAt=nil;saveSize()end
+        if resetRequest then
+            resetRequest=false;execute('window.__edwardVisualSort.resetPosition();');pending=true
+        end
         if pending or (inventory and warehouse and now>=nextInstall)then
             pending=false;nextInstall=now+1500;execute();pushStackState(stackRunner.running,lastStackState.message,stackRunner.moves,stackRunner.total,false)
         end
