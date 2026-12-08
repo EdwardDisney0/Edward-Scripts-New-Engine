@@ -1,6 +1,6 @@
 script_name('Lavka Radius Mobile')
 script_author('Edward')
-script_version('1.5-autoff')
+script_version('1.5')
 
 require 'lib.moonloader'
 pcall(require, 'RakLua')
