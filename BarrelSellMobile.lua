@@ -1,6 +1,6 @@
 script_name('BarrelSell')
 script_author('Edward')
-script_version('3.2-mobile-cef18')
+script_version('3.2')
 
 pcall(require, 'lib.moonloader')
 local imgui    = require 'mimgui'
