@@ -1,6 +1,6 @@
 script_name('Edward Climate Mobile')
 script_author('Edward')
-script_version('1.1-mobile')
+script_version('1.1')
 script_description('Edward Climate: persistent local weather and time for NeoMLoader')
 
 require 'lib.moonloader'
