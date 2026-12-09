@@ -384,7 +384,7 @@ end
 encoding.default = 'CP1251'
 u8 = encoding.UTF8
 
-CURRENT_VERSION = "4.1"
+CURRENT_VERSION = "4.2"
 
 local GITHUB = {
     repo          = "EdwardDisney0/Edward-Scripts-New-Engine",
