@@ -1,6 +1,6 @@
 script_name("Edward Script Center Mobile")
 script_author("Edward")
-script_version("4.1")
+script_version("4.2")
 
 require "lib.moonloader"
 local imgui = require("mimgui")
