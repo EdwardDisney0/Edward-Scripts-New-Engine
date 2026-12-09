@@ -419,7 +419,7 @@ function sfCmd(cmd)
 end
 function openUrl(url)
     pcall(function() imgui.SetClipboardText(url) end)
-    pcall(function() sampAddChatMessage("{FF0000}|{FFFFFF} РЎСЃС‹Р»РєР° СЃРєРѕРїРёСЂРѕРІР°РЅР° РІ Р±СѓС„РµСЂ: {C0C0C0}" .. url, 0xFFFFFF) end)
+    pcall(function() sampAddChatMessage("{FF0000}|{FFFFFF} Ссылка скопирована в буфер: {C0C0C0}" .. url, 0xFFFFFF) end)
 end
 
 local ReloadLifecycle=(function()
@@ -523,7 +523,7 @@ function M.new(imgui)
         elseif p.stage=='draining'then
             if L.active==0 and config.network.idle()then
                  p.stage='quiescent';p.after=now+150
-            elseif now>=p.deadline then restore('РЎРµС‚РµРІС‹Рµ РѕРїРµСЂР°С†РёРё РµС‰С‘ РІС‹РїРѕР»РЅСЏСЋС‚СЃСЏ. РџРѕРІС‚РѕСЂРёС‚Рµ РѕР±РЅРѕРІР»РµРЅРёРµ')end
+            elseif now>=p.deadline then restore('Сетевые операции ещё выполняются. Повторите обновление')end
         elseif p.stage=='quiescent'then
             if now>=p.after and L.active==0 then L.release();p.stage='released';p.ticks=2 end
         elseif p.stage=='released'then
@@ -535,7 +535,7 @@ function M.new(imgui)
             if not ok or why==false then restore(tostring(why));return end
             p.stage='watchdog';p.after=now+2000
         elseif p.stage=='watchdog'and now>=p.after then
-            restore('Р—Р°РіСЂСѓР·С‡РёРє РЅРµ Р·Р°РІРµСЂС€РёР» РїРµСЂРµР·Р°РіСЂСѓР·РєСѓ. РРЅС‚РµСЂС„РµР№СЃ РІРѕСЃСЃС‚Р°РЅРѕРІР»РµРЅ')
+            restore('Загрузчик не завершил перезагрузку. Интерфейс восстановлен')
         end
     end
     function L.step()
@@ -886,7 +886,7 @@ local scripts_list     = {}
 local filtered_scripts = {}
 local loading          = false
 local conn_ok          = true
-local status_text      = u8"РќР°Р¶РјРёС‚Рµ 'РћР±РЅРѕРІРёС‚СЊ СЃРїРёСЃРѕРє' РґР»СЏ Р·Р°РіСЂСѓР·РєРё СЃРєСЂРёРїС‚РѕРІ"
+local status_text      = u8"Нажмите 'Обновить список' для загрузки скриптов"
 local search_text      = imgui.new.char[256]()
 
 local selected_script_file = nil
@@ -1122,7 +1122,7 @@ function loadCachedScripts()
     if data and data.scripts then
         scripts_list=data.scripts
         sortScriptsByStatus(); filterScripts(); invalidateInstallCache()
-        status_text=u8("Р—Р°РіСЂСѓР¶РµРЅРѕ: "..#filtered_scripts.." СЃРєСЂРёРїС‚РѕРІ")
+        status_text=u8("Загружено: "..#filtered_scripts.." скриптов")
     end
 end
 function saveNotificationCache(pass,message)
@@ -1265,7 +1265,7 @@ function checkScriptCenterUpdate(quiet)
     if not connected_to_server or not check_delay_passed then return end
     if update_done or update_in_progress then return end
     local su = UIX.su
-    if not quiet then notify("{FF0000}|{FFFFFF} РџСЂРѕРІРµСЂСЏСЋ РѕР±РЅРѕРІР»РµРЅРёСЏ {C0C0C0}Script Center...") end
+    if not quiet then notify("{FF0000}|{FFFFFF} Проверяю обновления {C0C0C0}Script Center...") end
 
     httpGetAsync(rawUrl(GITHUB.version),
         function(response)
@@ -1276,7 +1276,7 @@ function checkScriptCenterUpdate(quiet)
                 if latest ~= "" and latest ~= current then
                     local cached = loadNotificationCache()
                     if cached.pass and cached.pass:find("VERSION_CHECK_") then saveNotificationCache("", "") end
-                    notify("{FF0000}|{FFFFFF} {00FF00}Р”РѕСЃС‚СѓРїРЅР° РЅРѕРІР°СЏ РІРµСЂСЃРёСЏ: {C0C0C0}v" .. latest .. " {FFFFFF}(Сѓ РІР°СЃ v" .. current .. ")")
+                    notify("{FF0000}|{FFFFFF} {00FF00}Доступна новая версия: {C0C0C0}v" .. latest .. " {FFFFFF}(у вас v" .. current .. ")")
                     if settings.auto_update then
                         su.set("found", 0.05, latest)
                         while loading or FastHTTP.pending()>0 do wait(50)end
@@ -1287,14 +1287,14 @@ function checkScriptCenterUpdate(quiet)
                 else
                     local cached = loadNotificationCache()
                     if cached.pass and cached.pass:find("VERSION_CHECK_") then saveNotificationCache("", "") end
-                    if not quiet then notify("{FF0000}|{FFFFFF} РЈ РІР°СЃ СѓСЃС‚Р°РЅРѕРІР»РµРЅР° {00FF00}РїРѕСЃР»РµРґРЅСЏСЏ РІРµСЂСЃРёСЏ {C0C0C0}v" .. current) end
+                    if not quiet then notify("{FF0000}|{FFFFFF} У вас установлена {00FF00}последняя версия {C0C0C0}v" .. current) end
                 end
             elseif not quiet then
-                notify("{FF0000}|{FFFFFF} РќРµ СѓРґР°Р»РѕСЃСЊ {C0C0C0}РїСЂРѕС‡РёС‚Р°С‚СЊ version.json")
+                notify("{FF0000}|{FFFFFF} Не удалось {C0C0C0}прочитать version.json")
             end
         end,
         function(err)
-            if not quiet then notify("{FF0000}|{FFFFFF} РќРµ СѓРґР°Р»РѕСЃСЊ РїСЂРѕРІРµСЂРёС‚СЊ РѕР±РЅРѕРІР»РµРЅРёСЏ {C0C0C0}Script Center: " .. tostring(err)) end
+            if not quiet then notify("{FF0000}|{FFFFFF} Не удалось проверить обновления {C0C0C0}Script Center: " .. tostring(err)) end
         end
     )
 end
@@ -1323,17 +1323,17 @@ function checkForNotification(no_wait)
                     local function pv(ver) return verNum(ver) end
                     if pv(cur_ver) < pv(github_req_ver) then
                         ver_mismatch = true
-                        notify("{FF0000}|{FFFFFF} {FF0000}РўР Р•Р‘РЈР•РўРЎРЇ РћР‘РќРћР’Р›Р•РќРР•!")
-                        notify("{FF0000}|{FFFFFF} {C0C0C0}РўРµРєСѓС‰Р°СЏ РІРµСЂСЃРёСЏ: v"..cur_ver)
+                        notify("{FF0000}|{FFFFFF} {FF0000}ТРЕБУЕТСЯ ОБНОВЛЕНИЕ!")
+                        notify("{FF0000}|{FFFFFF} {C0C0C0}Текущая версия: v"..cur_ver)
                     end
                 end
                 if ver_mismatch then
                     wait(2000); notif_open_pending=true; has_new_notification=true
-                    notify("{FF0000}|{FFFFFF} {FF0000}Р’РќРРњРђРќРР•! {FFFFFF}РўСЂРµР±СѓРµС‚СЃСЏ РѕР±РЅРѕРІР»РµРЅРёРµ {C0C0C0}Script Center! {FFFFFF}РћС‚РєСЂРѕР№С‚Рµ {C0C0C0}/ec")
+                    notify("{FF0000}|{FFFFFF} {FF0000}ВНИМАНИЕ! {FFFFFF}Требуется обновление {C0C0C0}Script Center! {FFFFFF}Откройте {C0C0C0}/ec")
                     saveNotificationCache("VERSION_CHECK_"..github_req_ver, github_message)
                 elseif github_pass ~= (cached.pass or "") then
                     notif_open_pending=true; has_new_notification=true
-                    notify("{FF0000}|{FFFFFF} {FFFFFF}РќРѕРІРѕРµ СѓРІРµРґРѕРјР»РµРЅРёРµ РѕС‚ {C0C0C0}СЂР°Р·СЂР°Р±РѕС‚С‡РёРєР°! {FFFFFF}РћС‚РєСЂРѕР№С‚Рµ {C0C0C0}/ec")
+                    notify("{FF0000}|{FFFFFF} {FFFFFF}Новое уведомление от {C0C0C0}разработчика! {FFFFFF}Откройте {C0C0C0}/ec")
                 else
                     has_new_notification=false
                 end
@@ -1344,7 +1344,7 @@ function checkForNotification(no_wait)
             end
         end,
         function(err)
-            notify("{FF0000}|{FFFFFF} РќРµ СѓРґР°Р»РѕСЃСЊ {C0C0C0}РїСЂРѕРІРµСЂРёС‚СЊ СѓРІРµРґРѕРјР»РµРЅРёСЏ: " .. tostring(err))
+            notify("{FF0000}|{FFFFFF} Не удалось {C0C0C0}проверить уведомления: " .. tostring(err))
         end
     )
 end
@@ -1353,15 +1353,15 @@ local catalog_loading=false
 function loadScriptsListNow(quiet, force)
     if not connected_to_server or not check_delay_passed then return end
     if not settings.auto_list_update and not force then
-        if not quiet then notify("{FF0000}|{FFFFFF} {C0C0C0}Р—Р°РіСЂСѓР·РєР° СЃРїРёСЃРєР° РїСЂРё Р·Р°РїСѓСЃРєРµ РѕС‚РєР»СЋС‡РµРЅР° РІ РЅР°СЃС‚СЂРѕР№РєР°С…") end
+        if not quiet then notify("{FF0000}|{FFFFFF} {C0C0C0}Загрузка списка при запуске отключена в настройках") end
         return
     end
     if catalog_loading then return end
     catalog_loading=true
     local owns_loading=not loading and #scripts_list==0
     if owns_loading then loading=true end
-    status_text=u8"Р—Р°РіСЂСѓР¶Р°СЋ СЃРїРёСЃРѕРє СЃРєСЂРёРїС‚РѕРІ..."
-    if not quiet then notify("{FF0000}|{FFFFFF} Р—Р°РіСЂСѓР¶Р°СЋ {C0C0C0}СЃРїРёСЃРѕРє СЃРєСЂРёРїС‚РѕРІ...") end
+    status_text=u8"Загружаю список скриптов..."
+    if not quiet then notify("{FF0000}|{FFFFFF} Загружаю {C0C0C0}список скриптов...") end
 
     httpGetAsync(rawUrl(GITHUB.scripts_list),
         function(response)
@@ -1370,20 +1370,20 @@ function loadScriptsListNow(quiet, force)
                 scripts_list=data.scripts
                 checkAndDeleteMarkedScripts(); wait(0)
                 sortScriptsByStatus(); filterScripts(); invalidateInstallCache()
-                status_text=u8("Р—Р°РіСЂСѓР¶РµРЅРѕ СЃРєСЂРёРїС‚РѕРІ: "..#filtered_scripts.."  |  РѕР±РЅРѕРІР»РµРЅРѕ РІ "..os.date("%H:%M:%S"))
-                if not quiet then notify("{FF0000}|{FFFFFF} Р—Р°РіСЂСѓР¶РµРЅРѕ {C0C0C0}"..#filtered_scripts.."{FFFFFF} СЃРєСЂРёРїС‚РѕРІ") end
+                status_text=u8("Загружено скриптов: "..#filtered_scripts.."  |  обновлено в "..os.date("%H:%M:%S"))
+                if not quiet then notify("{FF0000}|{FFFFFF} Загружено {C0C0C0}"..#filtered_scripts.."{FFFFFF} скриптов") end
                 wait(0); saveCachedScripts()
                 conn_ok=true
             else
-                status_text=u8"РћС€РёР±РєР°: РќРµ СѓРґР°Р»РѕСЃСЊ РїСЂРѕС‡РёС‚Р°С‚СЊ JSON"
-                if not quiet then notify("{FF0000}|{FFFFFF} РћС€РёР±РєР° {C0C0C0}РїР°СЂСЃРёРЅРіР° JSON") end
+                status_text=u8"Ошибка: Не удалось прочитать JSON"
+                if not quiet then notify("{FF0000}|{FFFFFF} Ошибка {C0C0C0}парсинга JSON") end
             end
             catalog_loading=false
             if owns_loading then loading=false end
         end,
         function(err)
-            status_text=u8"РћС€РёР±РєР° Р·Р°РіСЂСѓР·РєРё: "..err
-            if not quiet then notify("{FF0000}|{FFFFFF} РћС€РёР±РєР° Р·Р°РіСЂСѓР·РєРё: {C0C0C0}"..err) end
+            status_text=u8"Ошибка загрузки: "..err
+            if not quiet then notify("{FF0000}|{FFFFFF} Ошибка загрузки: {C0C0C0}"..err) end
             catalog_loading=false
             if owns_loading then loading=false end
             conn_ok=false
@@ -1422,10 +1422,10 @@ function checkAndDeleteMarkedScripts()
                 end
                 if os.remove(path) then
                     n=n+1
-                    sampAddChatMessage("{FF0000}|{FFFFFF} РђРІС‚РѕСѓРґР°Р»РµРЅРёРµ: {C0C0C0}"..s.name.." {FFFFFF}СѓРґР°Р»С‘РЅ",0xFFFFFF)
+                    sampAddChatMessage("{FF0000}|{FFFFFF} Автоудаление: {C0C0C0}"..s.name.." {FFFFFF}удалён",0xFFFFFF)
                     wait(100)
                 else
-                    sampAddChatMessage("{FF0000}|{FFFFFF} РћС€РёР±РєР° Р°РІС‚РѕСѓРґР°Р»РµРЅРёСЏ: {C0C0C0}"..s.name,0xFFFFFF)
+                    sampAddChatMessage("{FF0000}|{FFFFFF} Ошибка автоудаления: {C0C0C0}"..s.name,0xFFFFFF)
                 end
             end
             if s.old_file and s.old_file~="" then
@@ -1433,7 +1433,7 @@ function checkAndDeleteMarkedScripts()
                 if of then
                     of:close()
                     if os.remove(op) then
-                        sampAddChatMessage("{FF0000}|{FFFFFF} РЎС‚Р°СЂР°СЏ РІРµСЂСЃРёСЏ {C0C0C0}"..s.old_file.." {FFFFFF}СѓРґР°Р»РµРЅР°",0xFFFFFF)
+                        sampAddChatMessage("{FF0000}|{FFFFFF} Старая версия {C0C0C0}"..s.old_file.." {FFFFFF}удалена",0xFFFFFF)
                         wait(100)
                     end
                 end
@@ -1441,8 +1441,8 @@ function checkAndDeleteMarkedScripts()
         end
     end
     if n>0 then
-        sampAddChatMessage("{FF0000}|{FFFFFF} РђРІС‚РѕСѓРґР°Р»РµРЅРёРµ Р·Р°РІРµСЂС€РµРЅРѕ: СѓРґР°Р»РµРЅРѕ {C0C0C0}"..n.." {FFFFFF}СЃРєСЂРёРїС‚РѕРІ",0xFFFFFF)
-        sampAddChatMessage("{FF0000}|{FFFFFF} РџРµСЂРµР·Р°РіСЂСѓР·РёС‚Рµ СЃРєСЂРёРїС‚С‹ {C0C0C0}(MoonLoader) {FFFFFF}РґР»СЏ РїСЂРёРјРµРЅРµРЅРёСЏ",0xFFFFFF)
+        sampAddChatMessage("{FF0000}|{FFFFFF} Автоудаление завершено: удалено {C0C0C0}"..n.." {FFFFFF}скриптов",0xFFFFFF)
+        sampAddChatMessage("{FF0000}|{FFFFFF} Перезагрузите скрипты {C0C0C0}(MoonLoader) {FFFFFF}для применения",0xFFFFFF)
         invalidateInstallCache()
     end
 end
@@ -1457,10 +1457,10 @@ local function checkAsiConflict(script_info)
 end
 
 local function reportAsiConflict(script_info, asi_name)
-    sampAddChatMessage("{FF0000}|{FFFFFF} {FF0000}РћРЁРР‘РљРђ! {FFFFFF}Р”РµР№СЃС‚РІРёРµ Р·Р°Р±Р»РѕРєРёСЂРѕРІР°РЅРѕ.", 0xFFFFFF)
-    sampAddChatMessage("{FF0000}|{FFFFFF} Р’ РєРѕСЂРЅРµ РёРіСЂС‹ РЅР°Р№РґРµРЅ С„Р°Р№Р»: {FF0000}"..asi_name, 0xFFFFFF)
-    sampAddChatMessage("{FF0000}|{FFFFFF} РЈРґР°Р»РёС‚Рµ {C0C0C0}"..asi_name.." {FFFFFF}РІСЂСѓС‡РЅСѓСЋ РёР· РїР°РїРєРё GTA SA", 0xFFFFFF)
-    status_text = u8("РћС€РёР±РєР°: РЅР°Р№РґРµРЅ "..asi_name.." РІ РєРѕСЂРЅРµ РёРіСЂС‹ вЂ” СѓРґР°Р»РёС‚Рµ РІСЂСѓС‡РЅСѓСЋ")
+    sampAddChatMessage("{FF0000}|{FFFFFF} {FF0000}ОШИБКА! {FFFFFF}Действие заблокировано.", 0xFFFFFF)
+    sampAddChatMessage("{FF0000}|{FFFFFF} В корне игры найден файл: {FF0000}"..asi_name, 0xFFFFFF)
+    sampAddChatMessage("{FF0000}|{FFFFFF} Удалите {C0C0C0}"..asi_name.." {FFFFFF}вручную из папки GTA SA", 0xFFFFFF)
+    status_text = u8("Ошибка: найден "..asi_name.." в корне игры — удалите вручную")
 end
 
 local function fastMessage(text)
@@ -1469,7 +1469,7 @@ end
 function downloadScript(si,isUpdate)
     if loading or update_in_progress then return end
     if type(si)~='table' or not FastIO.validName(si.file) then
-        fastMessage('РќРµРґРѕРїСѓСЃС‚РёРјРѕРµ РёРјСЏ С„Р°Р№Р»Р°');return
+        fastMessage('Недопустимое имя файла');return
     end
     local conflict,conflictName=checkAsiConflict(si)
     if conflict then reportAsiConflict(si,conflictName);return end
@@ -1480,7 +1480,7 @@ function downloadScript(si,isUpdate)
             local ip=getInstallPath(si)
             local path=ip..'/'..si.file
             if not doesDirectoryExist(ip)then createDirectory(ip)end
-            status_text=u8((isUpdate and 'РћР±РЅРѕРІР»СЏСЋ: ' or 'РЎРєР°С‡РёРІР°СЋ: ')..name)
+            status_text=u8((isUpdate and 'Обновляю: ' or 'Скачиваю: ')..name)
             local encoded=si.file:gsub('[^%w%-%._~]',function(c)return ('%%%02X'):format(c:byte())end)
             httpGetAsync(rawUrl(encoded),function(response)
                 local content=response.content or response.text
@@ -1492,7 +1492,7 @@ function downloadScript(si,isUpdate)
                 local previous=old and old:read('*a')
                 if old then old:close()end
                 if previous==content then
-                    local message='РЈР¶Рµ СѓСЃС‚Р°РЅРѕРІР»РµРЅР° Р°РєС‚СѓР°Р»СЊРЅР°СЏ РІРµСЂСЃРёСЏ: '..name
+                    local message='Уже установлена актуальная версия: '..name
                     status_text=u8(message)
                     fastMessage(message);return
                 end
@@ -1534,14 +1534,14 @@ function downloadScript(si,isUpdate)
                     if not found then wait(0);script.load(path)end
                 end
                  
-                local message=(isUpdate and 'РћР±РЅРѕРІР»С‘РЅ: ' or 'РЈСЃС‚Р°РЅРѕРІР»РµРЅ: ')..name
+                local message=(isUpdate and 'Обновлён: ' or 'Установлен: ')..name
                 status_text=u8(message)
                 fastMessage(message)
             end,function(err)error(tostring(err))end)
         end)
         loading=false
         if not succeeded then
-            local message='РћС€РёР±РєР° Р·Р°РіСЂСѓР·РєРё: '..tostring(problem)
+            local message='Ошибка загрузки: '..tostring(problem)
             status_text=u8(message)
             fastMessage(message)
         end
@@ -1566,18 +1566,18 @@ function deleteScript(si)
 
         if os.remove(ip.."/"..si.file) then
             deleted=true
-            sampAddChatMessage("{FF0000}|{FFFFFF} РЎРєСЂРёРїС‚ {C0C0C0}"..si.name.."{FFFFFF} СѓРґР°Р»С‘РЅ",0xFFFFFF)
+            sampAddChatMessage("{FF0000}|{FFFFFF} Скрипт {C0C0C0}"..si.name.."{FFFFFF} удалён",0xFFFFFF)
         end
         if si.old_file and si.old_file~="" then
             if os.remove(ip.."/"..si.old_file) then
                 deleted=true
-                sampAddChatMessage("{FF0000}|{FFFFFF} РЎС‚Р°СЂР°СЏ РІРµСЂСЃРёСЏ {C0C0C0}"..si.old_file.."{FFFFFF} СѓРґР°Р»РµРЅР°",0xFFFFFF)
+                sampAddChatMessage("{FF0000}|{FFFFFF} Старая версия {C0C0C0}"..si.old_file.."{FFFFFF} удалена",0xFFFFFF)
             end
         end
-        if deleted then status_text=u8"РЎРєСЂРёРїС‚ СѓРґР°Р»РµРЅ"; invalidateInstallCache()
+        if deleted then status_text=u8"Скрипт удален"; invalidateInstallCache()
         else
-            status_text=u8"РћС€РёР±РєР°: Р¤Р°Р№Р» РЅРµ РЅР°Р№РґРµРЅ"
-            sampAddChatMessage("{FF0000}|{FFFFFF} {C0C0C0}Р¤Р°Р№Р» РЅРµ РЅР°Р№РґРµРЅ",0xFFFFFF)
+            status_text=u8"Ошибка: Файл не найден"
+            sampAddChatMessage("{FF0000}|{FFFFFF} {C0C0C0}Файл не найден",0xFFFFFF)
         end
     end)
 end
@@ -1585,11 +1585,11 @@ end
 function downloadScriptCenterUpdate(newVersion)
     if update_in_progress or update_done then return end
     if loading then
-        fastMessage('Р”РѕР¶РґРёС‚РµСЃСЊ РѕРєРѕРЅС‡Р°РЅРёСЏ Р·Р°РіСЂСѓР·РєРё СЃРєСЂРёРїС‚Р°');return
+        fastMessage('Дождитесь окончания загрузки скрипта');return
     end
     update_in_progress=true
     if ReloadLifecycle.pauseUI then ReloadLifecycle.pauseUI()end
-    fastMessage('РЎРєР°С‡РёРІР°СЋ РѕР±РЅРѕРІР»РµРЅРёРµ Script Center')
+    fastMessage('Скачиваю обновление Script Center')
      
     lua_thread.create(function()
         local su=UIX.su
@@ -1600,21 +1600,21 @@ function downloadScriptCenterUpdate(newVersion)
             httpGetAsync(rawUrl(GITHUB.script_center),function(response)
                 local content=response.content or response.text
                  
-                if not su.valid(content)then error('РџСѓСЃС‚РѕР№ РёР»Рё РїРѕРІСЂРµР¶РґС‘РЅРЅС‹Р№ С„Р°Р№Р» РѕР±РЅРѕРІР»РµРЅРёСЏ')end
+                if not su.valid(content)then error('Пустой или повреждённый файл обновления')end
                  
                 local valid,why=FastIO.validate(selfPath,content)
                 if not valid then  error(why)end
                  
-                if not content:find('Edward Script Center',1,true)then error('РџРѕР»СѓС‡РµРЅ РґСЂСѓРіРѕР№ СЃРєСЂРёРїС‚')end
+                if not content:find('Edward Script Center',1,true)then error('Получен другой скрипт')end
                 local declared=content:match([=[script_version%s*%(%s*['"]([^'"]+)]=])
                 local runtime=content:match([=[CURRENT_VERSION%s*=%s*['"]([^'"]+)]=])
                 local wanted=trimVer(newVersion)
                  
                 if not declared or not runtime or trimVer(declared)~=trimVer(runtime)then
-                    error('РќРµ СѓРґР°Р»РѕСЃСЊ РїСЂРѕРІРµСЂРёС‚СЊ РІРµСЂСЃРёСЋ РѕР±РЅРѕРІР»РµРЅРёСЏ')
+                    error('Не удалось проверить версию обновления')
                 end
                 if wanted=='' or trimVer(declared)~=wanted then
-                    error('Р’РµСЂСЃРёСЏ СЃРєР°С‡Р°РЅРЅРѕРіРѕ СЃРєСЂРёРїС‚Р° РЅРµ СЃРѕРІРїР°РґР°РµС‚ СЃ version.json. РџРѕРїСЂРѕР±СѓР№С‚Рµ РїРѕР·Р¶Рµ')
+                    error('Версия скачанного скрипта не совпадает с version.json. Попробуйте позже')
                 end
                  
                 su.set('install',0.75,newVersion)
@@ -1627,7 +1627,7 @@ function downloadScriptCenterUpdate(newVersion)
                 su.mark(declared)
                 update_done=true;update_in_progress=false
                 su.set('restart',1.0,declared)
-                fastMessage('РћР±РЅРѕРІР»РµРЅРёРµ СѓСЃС‚Р°РЅРѕРІР»РµРЅРѕ. РџРµСЂРµР·Р°РїСѓСЃРєР°СЋ Script Center')
+                fastMessage('Обновление установлено. Перезапускаю Script Center')
                 ReloadLifecycle.request()
             end,function(reason) error(tostring(reason))end)
         end)
@@ -1635,7 +1635,7 @@ function downloadScriptCenterUpdate(newVersion)
         if not ok then
              
             if ReloadLifecycle.resumeUI then ReloadLifecycle.resumeUI()end
-            su.fail('РќРµ СѓРґР°Р»РѕСЃСЊ РѕР±РЅРѕРІРёС‚СЊ Script Center: '..tostring(problem))
+            su.fail('Не удалось обновить Script Center: '..tostring(problem))
         end
     end)
 end
@@ -3174,9 +3174,9 @@ local CL_RAW = {
 local ACC = { r = 226, g = 32, b = 40, ver = 1, save_at = nil,
     buf = imgui.new.float[3](226 / 255, 32 / 255, 40 / 255),
     presets = {
-        { 226, 32, 40,   "РљСЂР°СЃРЅС‹Р№" },    { 240, 120, 30,  "РћСЂР°РЅР¶РµРІС‹Р№" }, { 232, 180, 40, "Р—РѕР»РѕС‚РѕР№" },
-        { 50, 190, 90,   "Р—РµР»С‘РЅС‹Р№" },    { 30, 185, 190,  "Р‘РёСЂСЋР·РѕРІС‹Р№" }, { 55, 125, 240, "РЎРёРЅРёР№" },
-        { 150, 85, 235,  "Р¤РёРѕР»РµС‚РѕРІС‹Р№" }, { 230, 65, 150,  "Р РѕР·РѕРІС‹Р№" },   { 215, 215, 222, "Р‘РµР»С‹Р№" },
+        { 226, 32, 40,   "Красный" },    { 240, 120, 30,  "Оранжевый" }, { 232, 180, 40, "Золотой" },
+        { 50, 190, 90,   "Зелёный" },    { 30, 185, 190,  "Бирюзовый" }, { 55, 125, 240, "Синий" },
+        { 150, 85, 235,  "Фиолетовый" }, { 230, 65, 150,  "Розовый" },   { 215, 215, 222, "Белый" },
     },
 }
 function ACC.c(a) return col(ACC.r, ACC.g, ACC.b, a) end
@@ -4144,12 +4144,12 @@ local function drawScriptCard(s)
     T(dl, F.small, rx + 8, y + 9, CL.text, cc.ver)
     dl:AddCircleFilled(V2(rx + 12, y + 40), 3.5, installed and CL.green or col(120,120,128), 8)
     T(dl, F.small, rx + 20, y + 31, installed and CL.green or CL.grey,
-        installed and U"РЈСЃС‚Р°РЅРѕРІР»РµРЅ" or U"РќРµ СѓСЃС‚Р°РЅРѕРІР»РµРЅ")
+        installed and U"Установлен" or U"Не установлен")
 
     local bh  = 34
     local by0 = y + 52
     imgui.SetCursorScreenPos(V2(rx + 6, by0))
-    if redButton("##act", installed and U"РћР±РЅРѕРІРёС‚СЊ" or U"РЎРєР°С‡Р°С‚СЊ", 98, bh, nil, F.bold, loading) then
+    if redButton("##act", installed and U"Обновить" or U"Скачать", 98, bh, nil, F.bold, loading) then
         selectScript(s)
         if installed then updateScript(s) else downloadScript(s, false) end
     end
@@ -4160,15 +4160,15 @@ local function drawScriptCard(s)
         imgui.SetNextWindowSize(V2(210, 0))
         pushPopupStyle()
         if imgui.BeginPopup("##morepop") then
-            if menuItem("##m_open", U"РџРѕРґСЂРѕР±РЅРµРµ", IC.info) then selectScript(s) end
+            if menuItem("##m_open", U"Подробнее", IC.info) then selectScript(s) end
             if installed then
-                if menuItem("##m_upd", U"РћР±РЅРѕРІРёС‚СЊ", IC.refresh) and not loading then selectScript(s); updateScript(s) end
+                if menuItem("##m_upd", U"Обновить", IC.refresh) and not loading then selectScript(s); updateScript(s) end
             else
-                if menuItem("##m_dl", U"РЎРєР°С‡Р°С‚СЊ", IC.download) and not loading then selectScript(s); downloadScript(s, false) end
+                if menuItem("##m_dl", U"Скачать", IC.download) and not loading then selectScript(s); downloadScript(s, false) end
             end
-            if menuItem("##m_tg", U"Telegram Р°РІС‚РѕСЂР°", IC.plane) then openTelegram(s) end
+            if menuItem("##m_tg", U"Telegram автора", IC.plane) then openTelegram(s) end
             if installed then
-                if menuItem("##m_del", U"РЈРґР°Р»РёС‚СЊ", IC.trash, true) and not loading then deleteScript(s) end
+                if menuItem("##m_del", U"Удалить", IC.trash, true) and not loading then deleteScript(s) end
             end
             imgui.EndPopup()
         end
@@ -4203,12 +4203,12 @@ local function drawDetails(x0, y0, w, h, base_alpha)
     local cbs = 34
     T(dl, F.h1, x + 68, y + 4, CL.white, fitText(F.h1, U(s.name or ""), iw - 68 - cbs - 6))
     imgui.SetCursorScreenPos(V2(x + iw - cbs, y))
-    if iconButton("##det_close", cbs, cbs, IC.close, U"РЎРєСЂС‹С‚СЊ (ESC)") then closePanel() end
+    if iconButton("##det_close", cbs, cbs, IC.close, U"Скрыть (ESC)") then closePanel() end
     local pw = pill(dl, x + 68, y + 33, U("v" .. (s.version or "?")), F.small, CL.pill, CL.text)
     if installed then
-        pill(dl, x + 68 + pw + 6, y + 33, U"РЈСЃС‚Р°РЅРѕРІР»РµРЅ", F.small, col(22,60,34), CL.green, CL.green)
+        pill(dl, x + 68 + pw + 6, y + 33, U"Установлен", F.small, col(22,60,34), CL.green, CL.green)
     else
-        pill(dl, x + 68 + pw + 6, y + 33, U"РќРµ СѓСЃС‚Р°РЅРѕРІР»РµРЅ", F.small, col(40,40,46), CL.grey, col(120,120,128))
+        pill(dl, x + 68 + pw + 6, y + 33, U"Не установлен", F.small, col(40,40,46), CL.grey, col(120,120,128))
     end
     y = y + 74
 
@@ -4227,7 +4227,7 @@ local function drawDetails(x0, y0, w, h, base_alpha)
         fn(p.x, p.y)
         imgui.Dummy(V2(cw, hh))
     end
-    block(28, function(bx, byy) T(cdl, F.bold, bx, byy, CL.white, U"РћРїРёСЃР°РЅРёРµ") end)
+    block(28, function(bx, byy) T(cdl, F.bold, bx, byy, CL.white, U"Описание") end)
     local desc_txt = s._dt
     if not desc_txt then
         desc_txt = (s.description or ""):gsub("\\n", " ")
@@ -4241,7 +4241,7 @@ local function drawDetails(x0, y0, w, h, base_alpha)
 
     local blocks = infoBlocks(s)
     if #blocks > 0 then
-        block(28, function(bx, byy) T(cdl, F.bold, bx, byy, CL.white, U"Рћ СЃРєСЂРёРїС‚Рµ") end)
+        block(28, function(bx, byy) T(cdl, F.bold, bx, byy, CL.white, U"О скрипте") end)
         for bi, b in ipairs(blocks) do
             if b.t == "gap" then
                 imgui.Dummy(V2(cw, 8))
@@ -4271,12 +4271,12 @@ local function drawDetails(x0, y0, w, h, base_alpha)
         imgui.Dummy(V2(cw, 10))
     end
 
-    block(28, function(bx, byy) T(cdl, F.bold, bx, byy, CL.white, U"РРЅС„РѕСЂРјР°С†РёСЏ") end)
+    block(28, function(bx, byy) T(cdl, F.bold, bx, byy, CL.white, U"Информация") end)
     local rows = {
-        { U"Р’РµСЂСЃРёСЏ:",    U(s.version or "-") },
-        { U"РђРІС‚РѕСЂ:",     U(s.author or "-") },
-        { U"РљР°С‚РµРіРѕСЂРёСЏ:", tags[1] and U(tags[1]) or "-" },
-        { U"РўРёРї:",       U(getScriptTypeName(s)) },
+        { U"Версия:",    U(s.version or "-") },
+        { U"Автор:",     U(s.author or "-") },
+        { U"Категория:", tags[1] and U(tags[1]) or "-" },
+        { U"Тип:",       U(getScriptTypeName(s)) },
     }
     for _, r in ipairs(rows) do
         block(23, function(bx, byy)
@@ -4292,7 +4292,7 @@ local function drawDetails(x0, y0, w, h, base_alpha)
     dl:AddLine(V2(x, by - 8), V2(x + iw, by - 8), col(40,40,46), 1)
 
     imgui.SetCursorScreenPos(V2(x, by))
-    local main_lbl = loading and U"Р’С‹РїРѕР»РЅСЏРµС‚СЃСЏ..." or (installed and U"РћР±РЅРѕРІРёС‚СЊ СЃРєСЂРёРїС‚" or U"РЎРєР°С‡Р°С‚СЊ СЃРєСЂРёРїС‚")
+    local main_lbl = loading and U"Выполняется..." or (installed and U"Обновить скрипт" or U"Скачать скрипт")
     if redButton("##det_main", main_lbl, iw, 42, installed and IC.refresh or IC.download, F.bold, loading) then
         if installed then updateScript(s) else downloadScript(s, false) end
     end
@@ -4301,11 +4301,11 @@ local function drawDetails(x0, y0, w, h, base_alpha)
         local hw = (iw - 10) / 2
         if ghostButton("##det_tg", U"Telegram", hw, 34, IC.plane) then openTelegram(s) end
         imgui.SetCursorScreenPos(V2(x + hw + 10, by + 52))
-        if ghostButton("##det_del", U"РЈРґР°Р»РёС‚СЊ", hw, 34, IC.trash, true) then
+        if ghostButton("##det_del", U"Удалить", hw, 34, IC.trash, true) then
             if not loading then deleteScript(s) end
         end
     else
-        if ghostButton("##det_tg", U"Telegram Р°РІС‚РѕСЂР°", iw, 34, IC.plane) then openTelegram(s) end
+        if ghostButton("##det_tg", U"Telegram автора", iw, 34, IC.plane) then openTelegram(s) end
     end
 end
 
@@ -4315,21 +4315,21 @@ local function pageHeader(dl, x0, y0, title, subtitle)
 end
 
 local SETTINGS_ROWS = {
-    { key = "notifications",    title = "РЈРІРµРґРѕРјР»РµРЅРёСЏ",
-      desc = "РџСЂРѕРІРµСЂСЏС‚СЊ СѓРІРµРґРѕРјР»РµРЅРёСЏ СЂР°Р·СЂР°Р±РѕС‚С‡РёРєР° РїСЂРё Р·Р°РїСѓСЃРєРµ" },
-    { key = "auto_update",      title = "РђРІС‚Рѕ-РѕР±РЅРѕРІР»РµРЅРёРµ Script Center",
-      desc = "РЎР°Рј СЃРєР°С‡РёРІР°С‚СЊ Рё СѓСЃС‚Р°РЅР°РІР»РёРІР°С‚СЊ РЅРѕРІС‹Рµ РІРµСЂСЃРёРё Script Center, Р·Р°С‚РµРј РїРµСЂРµР·Р°РїСѓСЃРєР°С‚СЊСЃСЏ" },
-    { key = "autumn",           title = "РЎРµР·РѕРЅРЅРѕРµ РѕС„РѕСЂРјР»РµРЅРёРµ",
-      desc = "РџСЂР°Р·РґРЅРёС‡РЅРѕРµ РѕС„РѕСЂРјР»РµРЅРёРµ РјРµРЅСЋ" },
-    { key = "auto_list_update", title = "РћР±РЅРѕРІР»СЏС‚СЊ СЃРїРёСЃРѕРє РїСЂРё Р·Р°РїСѓСЃРєРµ",
-      desc = "РЎРєР°С‡РёРІР°С‚СЊ СЃРїРёСЃРѕРє СЃРєСЂРёРїС‚РѕРІ СЃ GitHub РїСЂРё РІС…РѕРґРµ РІ РёРіСЂСѓ. Р’СЂСѓС‡РЅСѓСЋ - РєРЅРѕРїРєРѕР№ РѕР±РЅРѕРІР»РµРЅРёСЏ" },
+    { key = "notifications",    title = "Уведомления",
+      desc = "Проверять уведомления разработчика при запуске" },
+    { key = "auto_update",      title = "Авто-обновление Script Center",
+      desc = "Сам скачивать и устанавливать новые версии Script Center, затем перезапускаться" },
+    { key = "autumn",           title = "Сезонное оформление",
+      desc = "Праздничное оформление меню" },
+    { key = "auto_list_update", title = "Обновлять список при запуске",
+      desc = "Скачивать список скриптов с GitHub при входе в игру. Вручную - кнопкой обновления" },
 }
 
 local function drawSettingsPage(x0, y0, w, h)
     local dl = imgui.GetWindowDrawList()
     dl:AddRectFilled(V2(x0, y0), V2(x0+w, y0+h), CL.panel, 12)
     dl:AddRect(V2(x0, y0), V2(x0+w, y0+h), CL.panelB, 12, nil, 1)
-    pageHeader(dl, x0, y0, U"РќР°СЃС‚СЂРѕР№РєРё", U"РР·РјРµРЅРµРЅРёСЏ СЃРѕС…СЂР°РЅСЏСЋС‚СЃСЏ Р°РІС‚РѕРјР°С‚РёС‡РµСЃРєРё")
+    pageHeader(dl, x0, y0, U"Настройки", U"Изменения сохраняются автоматически")
 
     local x, y, rw = x0 + 20, y0 + 84, w - 40
     imgui.SetCursorScreenPos(V2(x0 + 10, y0 + 76))
@@ -4357,8 +4357,8 @@ local function drawSettingsPage(x0, y0, w, h)
         local isAuto = (tonumber(settings.ui_scale) or 0) == 0
         dl:AddRectFilled(V2(x, y), V2(x+rw, y+ch), CL.card, 12)
         dl:AddRect(V2(x, y), V2(x+rw, y+ch), CL.cardB, 12, nil, 1)
-        T(dl, F.bold, x + 18, y + 11, CL.white, U"Р Р°Р·РјРµСЂ РјРµРЅСЋ")
-        T(dl, F.small, x + 18, y + 38, CL.grey, U"РњРµРЅСЏРµС‚СЃСЏ СЃСЂР°Р·Сѓ, РїРµСЂРµР·Р°РїСѓСЃРє РЅРµ РЅСѓР¶РµРЅ")
+        T(dl, F.bold, x + 18, y + 11, CL.white, U"Размер меню")
+        T(dl, F.small, x + 18, y + 38, CL.grey, U"Меняется сразу, перезапуск не нужен")
 
         local by0 = y + (ch - 36) / 2
         local ax = x + rw - 18 - 86
@@ -4377,21 +4377,21 @@ local function drawSettingsPage(x0, y0, w, h)
         if iconButton("##sc_minus", 40, 36, IC.minus) then setPct(pct - 10) end
         dl:AddRectFilled(V2(vx, by0), V2(vx+104, by0+36), col(19,19,23), 9)
         dl:AddRect(V2(vx, by0), V2(vx+104, by0+36), col(48,48,55), 9, nil, 1.2)
-        local vt = U(pct .. "%" .. (isAuto and " Р°РІС‚Рѕ" or ""))
+        local vt = U(pct .. "%" .. (isAuto and " авто" or ""))
         local vts = TS(F.bold, vt)
         T(dl, F.bold, vx + (104 - vts.x)/2, by0 + (36 - vts.y)/2, CL.white, vt)
         imgui.SetCursorScreenPos(V2(px_, by0))
         if iconButton("##sc_plus", 40, 36, IC.plus) then setPct(pct + 10) end
         imgui.SetCursorScreenPos(V2(ax, by0))
-        if ghostButton("##sc_auto", U"РђРІС‚Рѕ", 86, 36) then setPct(100) end
+        if ghostButton("##sc_auto", U"Авто", 86, 36) then setPct(100) end
         y = y + ch + 8
     end
 
     y = y + 4
     dl:AddRectFilled(V2(x, y), V2(x+rw, y+106), CL.card, 12)
     dl:AddRect(V2(x, y), V2(x+rw, y+106), ACC.t(0.35), 12, nil, 1)
-    T(dl, F.bold, x + 18, y + 11, CL.white, U"Р¦РІРµС‚ РѕС„РѕСЂРјР»РµРЅРёСЏ")
-    T(dl, F.small, x + 18, y + 36, CL.grey, U"Р›РёРЅРёРё, СЂР°РјРєРё, РєРЅРѕРїРєРё Рё РїРѕРґСЃРІРµС‚РєР° РјРµРЅСЋ")
+    T(dl, F.bold, x + 18, y + 11, CL.white, U"Цвет оформления")
+    T(dl, F.small, x + 18, y + 36, CL.grey, U"Линии, рамки, кнопки и подсветка меню")
     local sx, sy = x + 30, y + 78
     for i, pr in ipairs(ACC.presets) do
         local cx = sx + (i - 1) * 40
@@ -4416,7 +4416,7 @@ local function drawSettingsPage(x0, y0, w, h)
         ACC.set(ACC.buf[0] * 255, ACC.buf[1] * 255, ACC.buf[2] * 255); ACC.save_at = imgui.GetTime() + 0.6
     end
     imgui.PopStyleVar(2)
-    T(dl, F.small, ccx + 22, sy - 10, CL.grey, U"РЎРІРѕР№ С†РІРµС‚")
+    T(dl, F.small, ccx + 22, sy - 10, CL.grey, U"Свой цвет")
     if UIX.save_at and imgui.GetTime() > UIX.save_at then
         UIX.save_at = nil
         saveSettings()
@@ -4434,9 +4434,9 @@ local function drawSettingsPage(x0, y0, w, h)
     local ew = TS(F.logo, "Edward ").x
     T(dl, F.logo, x + 18 + ew, y + 8, CL.red, "Script Center")
     pill(dl, x + 18 + ew + TS(F.logo, "Script Center ").x + 4, y + 14, "MOBILE", F.small, CL.red, ACC.fg())
-    T(dl, F.small, x + 19, y + 44, CL.grey, U("Р’РµСЂСЃРёСЏ v" .. CURRENT_VERSION .. " Mobile   |   РђРІС‚РѕСЂ: EdwardDisney0"))
+    T(dl, F.small, x + 19, y + 44, CL.grey, U("Версия v" .. CURRENT_VERSION .. " Mobile   |   Автор: EdwardDisney0"))
     imgui.SetCursorScreenPos(V2(x + rw - 18 - 170, y + 18))
-    if ghostButton("##set_tg", U"РќР°С€ Telegram", 170, 36, IC.plane) then openTelegram(nil) end
+    if ghostButton("##set_tg", U"Наш Telegram", 170, 36, IC.plane) then openTelegram(nil) end
     imgui.SetCursorScreenPos(V2(x, y + 72 + 12))
     imgui.Dummy(V2(rw, 2))
     imgui.EndChild()
@@ -4572,9 +4572,9 @@ local function drawStatusBar(dl, wp, W, H, PAD, BAR_H, total_visible, installed_
     local x = bx + 14
 
     local dotc, stxt
-    if loading then dotc, stxt = col(240,200,40), U"Р—Р°РіСЂСѓР·РєР°..."
-    elseif conn_ok then dotc, stxt = CL.green, U"РЎРѕРµРґРёРЅРµРЅРёРµ: СЃС‚Р°Р±РёР»СЊРЅРѕ"
-    else dotc, stxt = col(235,60,60), U"РќРµС‚ СЃРѕРµРґРёРЅРµРЅРёСЏ" end
+    if loading then dotc, stxt = col(240,200,40), U"Загрузка..."
+    elseif conn_ok then dotc, stxt = CL.green, U"Соединение: стабильно"
+    else dotc, stxt = col(235,60,60), U"Нет соединения" end
     if loading then
         local pulse = (math.sin(os.clock() * 6) + 1) / 2
         dl:AddCircleFilled(V2(x+4, cy), 4.5 + pulse*3, col(240,200,40, 60*(1-pulse)), 16)
@@ -4594,14 +4594,14 @@ local function drawStatusBar(dl, wp, W, H, PAD, BAR_H, total_visible, installed_
         dl:AddLine(V2(x, by+9), V2(x, by+BAR_H-9), col(50,50,56), 1); x = x + 14
     end
     divider()
-    local t1 = U("РЎРєСЂРёРїС‚РѕРІ РІ Р±Р°Р·Рµ: " .. total_visible)
+    local t1 = U("Скриптов в базе: " .. total_visible)
     T(dl, F.small, x, ty, CL.grey, t1); x = x + TS(F.small, t1).x + 14
     divider()
-    local t2 = U("РЈСЃС‚Р°РЅРѕРІР»РµРЅРѕ: " .. installed_n)
+    local t2 = U("Установлено: " .. installed_n)
     T(dl, F.small, x, ty, CL.grey, t2); x = x + TS(F.small, t2).x + 14
 
     if has_new_notification then
-        local nt = U"РЈРІРµРґРѕРјР»РµРЅРёРµ"
+        local nt = U"Уведомление"
         local nw = TS(F.small, nt).x + 38
         local nh = 30
         imgui.SetCursorScreenPos(V2(x, cy - nh/2))
@@ -4719,7 +4719,7 @@ imgui.OnFrame(function() return main_window[0] end, function()
     local scw = TS(F.logo, "Script ").x
     T(dl, F.logo, sx0+16,       top+40, CL.red,   "Script ")
     T(dl, F.logo, sx0+16 + scw, top+40, CL.white, "Center")
-    T(dl, F.small, sx0+17, top+74, CL.grey, fitText(F.small, U"Р—Р°Р¶РјРёС‚Рµ Р·Р°РіРѕР»РѕРІРѕРє Рё РґРІРёРіР°Р№С‚Рµ", SIDE_W - 32))
+    T(dl, F.small, sx0+17, top+74, CL.grey, fitText(F.small, U"Зажмите заголовок и двигайте", SIDE_W - 32))
 
     local navTop = top + 102
     local navH   = colH - 102 - 60
@@ -4728,17 +4728,17 @@ imgui.OnFrame(function() return main_window[0] end, function()
     imgui.BeginChild("##sidenav", V2(SIDE_W-20, navH), false, imgui.WindowFlags.NoScrollbar)
     imgui.PopStyleVar()
 
-    if navItem("##nav_all", IC.grid, U"Р’СЃРµ СЃРєСЂРёРїС‚С‹", total_visible,
+    if navItem("##nav_all", IC.grid, U"Все скрипты", total_visible,
             main_active_tab == 0 and library_filter == "all") then
         switchPage(0); library_filter = "all"; category_filter = nil; filterScripts()
     end
-    if navItem("##nav_inst", IC.installed, U"РЈСЃС‚Р°РЅРѕРІР»РµРЅРЅС‹Рµ", installed_n,
+    if navItem("##nav_inst", IC.installed, U"Установленные", installed_n,
             main_active_tab == 0 and library_filter == "installed") then
         switchPage(0); library_filter = "installed"; category_filter = nil; filterScripts()
     end
 
-    sectionLabel(U"РљР°С‚РµРіРѕСЂРёРё")
-    if navItem("##cat_all", IC.list, U"Р’СЃРµ РєР°С‚РµРіРѕСЂРёРё", total_visible,
+    sectionLabel(U"Категории")
+    if navItem("##cat_all", IC.list, U"Все категории", total_visible,
             main_active_tab == 0 and category_filter == nil) then
         switchPage(0); category_filter = nil; filterScripts()
     end
@@ -4751,7 +4751,7 @@ imgui.OnFrame(function() return main_window[0] end, function()
     imgui.EndChild()
 
     imgui.SetCursorScreenPos(V2(sx0+12, top+colH-52))
-    if navItem("##nav_set", IC.gear, U"РќР°СЃС‚СЂРѕР№РєРё", nil, main_active_tab == 2, SIDE_W-24, true) then
+    if navItem("##nav_set", IC.gear, U"Настройки", nil, main_active_tab == 2, SIDE_W-24, true) then
         switchPage((main_active_tab == 2) and 0 or 2)
     end
 
@@ -4771,7 +4771,7 @@ imgui.OnFrame(function() return main_window[0] end, function()
         local search_changed = false
         do
             local p = V2(cx0, top)
-            search_changed = inputField("##search", search_text, sbw, U"РџРѕРёСЃРє СЃРєСЂРёРїС‚РѕРІ...", 38)
+            search_changed = inputField("##search", search_text, sbw, U"Поиск скриптов...", 38)
             IC.search(dl, p.x+20, p.y+20, 16, CL.grey)
         end
         if search_changed then filterScripts() end
@@ -4793,7 +4793,7 @@ imgui.OnFrame(function() return main_window[0] end, function()
         dl:AddRectFilled(V2(sx, top), V2(sx+sortW, top+40), (shov or sopen) and col(26,26,31) or col(19,19,23), 10)
         dl:AddRect(V2(sx, top), V2(sx+sortW, top+40), sopen and col(205,35,42) or col(48,48,55), 10, nil, 1.2)
         IC.sort(dl, sx+20, top+20, 14, CL.text)
-        local slbl = (sort_mode == 0) and U"РЎРЅР°С‡Р°Р»Р° РїРѕРїСѓР»СЏСЂРЅС‹Рµ" or U"РџРѕ Р°Р»С„Р°РІРёС‚Сѓ (Рђ-РЇ)"
+        local slbl = (sort_mode == 0) and U"Сначала популярные" or U"По алфавиту (А-Я)"
         T(dl, F.small, sx+36, top + (40 - TS(F.small, slbl).y)/2, CL.text, slbl)
         IC.chevron(dl, sx+sortW-20, top+20, 14, CL.grey)
         if UIX.snow.show then
@@ -4806,8 +4806,8 @@ imgui.OnFrame(function() return main_window[0] end, function()
         end
         pushPopupStyle()
         if imgui.BeginPopup("##sortpop") then
-            if menuItem("##srt0", U"РЎРЅР°С‡Р°Р»Р° РїРѕРїСѓР»СЏСЂРЅС‹Рµ", nil, false, sort_mode == 0) then sort_mode = 0; filterScripts(); anim.page = 0 end
-            if menuItem("##srt1", U"РџРѕ Р°Р»С„Р°РІРёС‚Сѓ (Рђ-РЇ)",  nil, false, sort_mode == 1) then sort_mode = 1; filterScripts(); anim.page = 0 end
+            if menuItem("##srt0", U"Сначала популярные", nil, false, sort_mode == 0) then sort_mode = 0; filterScripts(); anim.page = 0 end
+            if menuItem("##srt1", U"По алфавиту (А-Я)",  nil, false, sort_mode == 1) then sort_mode = 1; filterScripts(); anim.page = 0 end
             imgui.EndPopup()
         end
         popPopupStyle()
@@ -4824,7 +4824,7 @@ imgui.OnFrame(function() return main_window[0] end, function()
         if #filtered_scripts == 0 then
             local ldl = imgui.GetWindowDrawList()
             local p = imgui.GetCursorScreenPos()
-            local msg = (#scripts_list > 0) and U"РќРёС‡РµРіРѕ РЅРµ РЅР°Р№РґРµРЅРѕ" or U"РЎРїРёСЃРѕРє РїСѓСЃС‚ - РЅР°Р¶РјРёС‚Рµ РѕР±РЅРѕРІРёС‚СЊ РІРЅРёР·Сѓ"
+            local msg = (#scripts_list > 0) and U"Ничего не найдено" or U"Список пуст - нажмите обновить внизу"
             T(ldl, F.reg, p.x + (list_w - TS(F.reg, msg).x)/2, p.y + 40, CL.grey, msg)
             imgui.Dummy(V2(list_w, 80))
         end
@@ -4913,9 +4913,9 @@ end, function()
     dl:AddCircleFilled(V2(x + 22, y + 22), 22, ACC.t(0.3), 32)
     dl:AddCircle(V2(x + 22, y + 22), 22, ACC.k(0.95), 32, 1.5)
     IC.bell(dl, x + 22, y + 22, 20, CL.white)
-    T(dl, F.reg, x + 58, y + 2, CL.white, U"РЎРѕРѕР±С‰РµРЅРёРµ РѕС‚ СЂР°Р·СЂР°Р±РѕС‚С‡РёРєР°")
+    T(dl, F.reg, x + 58, y + 2, CL.white, U"Сообщение от разработчика")
     local sub = (notification_required_version ~= "")
-        and U("РўСЂРµР±СѓРµС‚СЃСЏ РІРµСЂСЃРёСЏ v" .. notification_required_version .. " (Сѓ РІР°СЃ v" .. loadSavedVersion() .. ")")
+        and U("Требуется версия v" .. notification_required_version .. " (у вас v" .. loadSavedVersion() .. ")")
         or U"Edward Script Center Mobile"
     imgui.SetCursorScreenPos(V2(x + 58, y + 26))
     imgui.PushStyleColor(imgui.Col.Text, (notification_required_version ~= "") and v4(255,110,110,255) or v4(150,150,158,255))
@@ -4941,7 +4941,7 @@ end, function()
     local byy = wp.y + H - 24 - 42
     imgui.SetCursorScreenPos(V2(wp.x + 24, byy))
     local has_url = notification_update_url and notification_update_url ~= ""
-    if redButton("##n_ok", has_url and U"РћР±РЅРѕРІРёС‚СЊ" or U"РџРѕРЅСЏС‚РЅРѕ", bw2, 42, has_url and IC.download or IC.check, F.bold) then
+    if redButton("##n_ok", has_url and U"Обновить" or U"Понятно", bw2, 42, has_url and IC.download or IC.check, F.bold) then
         has_new_notification = false
         saveNotificationCache(notification_pass, notification_text)
         if has_url then
@@ -4955,7 +4955,7 @@ end, function()
         closeNotification()
     end
     imgui.SetCursorScreenPos(V2(wp.x + 24 + bw2 + 12, byy))
-    if ghostButton("##n_skip", U"РџСЂРѕРїСѓСЃС‚РёС‚СЊ", bw2, 42) then closeNotification() end
+    if ghostButton("##n_skip", U"Пропустить", bw2, 42) then closeNotification() end
 
     popF(F.reg)
     imgui.End()
@@ -5018,21 +5018,21 @@ imgui.OnFrame(function() return UIX.su.show end, function()
     dl:AddCircle(V2(cx, cy), 22 + (busy and pulse * 3 or 0), err and col(255, 90, 90) or ACC.k(0.95), 32, 1.5)
     icon(dl, cx, cy, 20, CL.white)
 
-    T(dl, F.bold, x + 58, y - 1, CL.white, U"РћР±РЅРѕРІР»РµРЅРёРµ Script Center")
+    T(dl, F.bold, x + 58, y - 1, CL.white, U"Обновление Script Center")
     local sub
     if err then sub = U(su.msg)
     else sub = U("v" .. su.cur .. "  ->  v" .. su.ver) end
     T(dl, F.small, x + 58, y + 24, err and col(255, 110, 110) or ACC.k(1.0), sub)
 
     local st = ({
-        found    = "РќР°Р№РґРµРЅР° РЅРѕРІР°СЏ РІРµСЂСЃРёСЏ",
-        ask      = "Р”РѕСЃС‚СѓРїРЅР° РЅРѕРІР°СЏ РІРµСЂСЃРёСЏ",
-        download = "РЎРєР°С‡РёРІР°СЋ РѕР±РЅРѕРІР»РµРЅРёРµ...",
-        install  = "РџСЂРѕРІРµСЂСЏСЋ Рё СѓСЃС‚Р°РЅР°РІР»РёРІР°СЋ...",
-        restart  = "Р“РѕС‚РѕРІРѕ! РџРµСЂРµР·Р°РїСѓСЃРє...",
+        found    = "Найдена новая версия",
+        ask      = "Доступна новая версия",
+        download = "Скачиваю обновление...",
+        install  = "Проверяю и устанавливаю...",
+        restart  = "Готово! Перезапуск...",
     })[su.stage]
     if asking then
-        T(dl, F.small, x, y + 54, CL.grey, U"РЈСЃС‚Р°РЅРѕРІРёС‚СЊ СЃРµР№С‡Р°СЃ? РЎРєСЂРёРїС‚ РїРµСЂРµР·Р°РїСѓСЃС‚РёС‚СЃСЏ СЃР°Рј")
+        T(dl, F.small, x, y + 54, CL.grey, U"Установить сейчас? Скрипт перезапустится сам")
     elseif st then
         T(dl, F.small, x, y + 54, CL.grey, U(st))
         if busy then
@@ -5058,13 +5058,13 @@ imgui.OnFrame(function() return UIX.su.show end, function()
         local bw2 = (W - 40 - 12) / 2
         local byy = wp.y + H - 16 - 40
         imgui.SetCursorScreenPos(V2(wp.x + 20, byy))
-        if redButton("##su_ok", U"РћР±РЅРѕРІРёС‚СЊ", bw2, 40, IC.download, F.bold) then
+        if redButton("##su_ok", U"Обновить", bw2, 40, IC.download, F.bold) then
             su.stage = "download"; su.target = 0.1
             local ver = su.ver
             lua_thread.create(function() downloadScriptCenterUpdate(ver) end)
         end
         imgui.SetCursorScreenPos(V2(wp.x + 20 + bw2 + 12, byy))
-        if ghostButton("##su_later", U"РџРѕР·Р¶Рµ", bw2, 40) then
+        if ghostButton("##su_later", U"Позже", bw2, 40) then
             su.dismissed = su.ver
             su.closing = true
         end
@@ -5103,7 +5103,7 @@ local ec_ready = false
 
 local function ecCommand()
     if not ec_ready then
-        sampAddChatMessage("{FF0000}|{FFFFFF} Edward Script Center Mobile РµС‰С‘ Р·Р°РіСЂСѓР¶Р°РµС‚СЃСЏ...", -1)
+        sampAddChatMessage("{FF0000}|{FFFFFF} Edward Script Center Mobile ещё загружается...", -1)
         return
     end
     if anim.main_target == 1 then closeMainWindow() else openMainWindow() end
@@ -5152,13 +5152,13 @@ end
 local function ecWinterCmd()
     local S = UIX.snow
     if not S.auto() then
-        sampAddChatMessage("{FF0000}|{FFFFFF} РћС„РѕСЂРјР»РµРЅРёРµ РЅРµРґРѕСЃС‚СѓРїРЅРѕ (СЃРµР·РѕРЅ Р·Р°РєРѕРЅС‡РёР»СЃСЏ 20 С„РµРІСЂР°Р»СЏ)", 0xFFFFFF)
+        sampAddChatMessage("{FF0000}|{FFFFFF} Оформление недоступно (сезон закончился 20 февраля)", 0xFFFFFF)
         S.test = false
         return
     end
     S.test = not S.test
-    sampAddChatMessage("{FF0000}|{FFFFFF} РўРµСЃС‚ Р·РёРјРЅРµРіРѕ РѕС„РѕСЂРјР»РµРЅРёСЏ: " ..
-        (S.test and "{00FF00}РІРєР»СЋС‡РµРЅРѕ" or "{C0C0C0}РІС‹РєР»СЋС‡РµРЅРѕ"), 0xFFFFFF)
+    sampAddChatMessage("{FF0000}|{FFFFFF} Тест зимнего оформления: " ..
+        (S.test and "{00FF00}включено" or "{C0C0C0}выключено"), 0xFFFFFF)
 end
 
 function main()
@@ -5205,8 +5205,8 @@ function main()
      
 
     
-    sampAddChatMessage("{FF0000}|{FFFF00} Edward Script Center Mobile {FFFFFF}Р·Р°РіСЂСѓР¶РµРЅ", -1)
-    sampAddChatMessage("{FF0000}|{c0c0c0} /ec {FFFFFF}- РјРµРЅСЋ СЃРєСЂРёРїС‚РѕРІ {FF0000}By {00FFFF}Edward", -1)
+    sampAddChatMessage("{FF0000}|{FFFF00} Edward Script Center Mobile {FFFFFF}загружен", -1)
+    sampAddChatMessage("{FF0000}|{c0c0c0} /ec {FFFFFF}- меню скриптов {FF0000}By {00FFFF}Edward", -1)
 
     lua_thread.create(function() escStep("loadScriptsListNow",loadScriptsListNow,false)end)
     lua_thread.create(function()escStep("checkForNotification",checkForNotification,true)end)
