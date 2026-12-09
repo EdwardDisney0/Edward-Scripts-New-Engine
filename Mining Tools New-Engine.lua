@@ -317,8 +317,8 @@ local state = {
     fontMissing  = false,
 }
 
-local HIDE_BY_TITLE = { 'Âûâîä ïðèáûëè âèäåîêàðòû', 'Âûáåðèòå òèï æèäêîñòè', '^Ïîëêà ¹%d+', '^Ñòîéêà ¹%d+' }
-local HIDE_BY_TEXT  = { 'Çàáðàòü ïðèáûëü', 'Äîñòàòü âèäåîêàðòó', 'Áàëàíñ Bitcoin' }
+local HIDE_BY_TITLE = { 'Вывод прибыли видеокарты', 'Выберите тип жидкости', '^Полка №%d+', '^Стойка №%d+' }
+local HIDE_BY_TEXT  = { 'Забрать прибыль', 'Достать видеокарту', 'Баланс Bitcoin' }
 
 local function shouldHideDialog(title, text)
     for _, pattern in ipairs(HIDE_BY_TITLE) do
@@ -331,21 +331,21 @@ local function shouldHideDialog(title, text)
 end
 
 local function looksLikeCardList(title, text)
-    return title:find('^{......}Âûáåðèòå âèäåîêàðòó')
-        or title:find('^Ïîëêà ¹%d+')
-        or text:find('Áàëàíñ Bitcoin')
-        or text:find('Îáçîð âñåõ âèäåîêàðò')
+    return title:find('^{......}Выберите видеокарту')
+        or title:find('^Полка №%d+')
+        or text:find('Баланс Bitcoin')
+        or text:find('Обзор всех видеокарт')
 end
 
 local function parseCardLine(line, index)
-    local working = line:find('{......}Ðàáîòàåò') ~= nil
-    if not working and not line:find('{......}Íà ïàóçå') then return nil end
+    local working = line:find('{......}Работает') ~= nil
+    if not working and not line:find('{......}На паузе') then return nil end
     local clean = (line:gsub('%b{}', ''))
     return {
         index     = index,
-        level     = tonumber(clean:match('(%d+) óðîâåíü')) or 0,
+        level     = tonumber(clean:match('(%d+) уровень')) or 0,
         profit    = tonumber(clean:match('(%d+%.%d+) BTC')) or 0,
-        shelf     = tonumber(clean:match('¹(%d+)')),
+        shelf     = tonumber(clean:match('№(%d+)')),
         working   = working,
         btc       = tonumber(line:match('(%d+)%.%d+ BTC')) or 0,
         coolant   = tonumber(line:match('(%d+%.%d+)%%?%s*$')) or 0,
@@ -423,18 +423,18 @@ end
 function sampev.onServerMessage(color, text)
     if not cfg.active then return end
 
-    if state.filling and not text:find('ñîñòîÿíèå ñèñòåìû îõëàæäåíèÿ âîññòàíîâëåíî')
-        and (text:find('[Îî]õëàæ') or text:find('æèäêîñò')) then
+    if state.filling and not text:find('состояние системы охлаждения восстановлено')
+        and (text:find('[Оо]хлаж') or text:find('жидкост')) then
         state.fillMsg = (text:gsub('%b{}', ''))
     end
 
-    if text:find('^Âû âûâåëè {ffffff}%d+ BTC{ffff00}') then
-        local amount = tonumber(text:match('Âû âûâåëè {ffffff}(%d+)'))
+    if text:find('^Вы вывели {ffffff}%d+ BTC{ffff00}') then
+        local amount = tonumber(text:match('Вы вывели {ffffff}(%d+)'))
         state.withdrawn.btc = state.withdrawn.btc + amount
-    elseif text:find('^Äîáàâëåíî â èíâåíòàðü') and text:find('BTC') then
-        state.withdrawn.btc = state.withdrawn.btc + (tonumber(text:match('%((%d+) øò%)')) or 1)
-    elseif text:find('Âûâîäèòü ïðèáûëü ìîæíî òîëüêî öåëûìè ÷àñòÿìè')
-        or text:find('ñîñòîÿíèå ñèñòåìû îõëàæäåíèÿ âîññòàíîâëåíî') then
+    elseif text:find('^Добавлено в инвентарь') and text:find('BTC') then
+        state.withdrawn.btc = state.withdrawn.btc + (tonumber(text:match('%((%d+) шт%)')) or 1)
+    elseif text:find('Выводить прибыль можно только целыми частями')
+        or text:find('состояние системы охлаждения восстановлено') then
         return false
     end
 end
@@ -448,7 +448,7 @@ end
 
 local function requireBasement()
     if isListOpen() then return true end
-    notify('Òîëüêî â ïîäâàëå', { 'Îñíîâíîé ôóíêöèîíàë ðàáîòàåò òîëüêî', 'â ïîäâàëå ìàéíèíãà ó âèäåîêàðò.' }, 'warn')
+    notify('Только в подвале', { 'Основной функционал работает только', 'в подвале майнинга у видеокарт.' }, 'warn')
     return false
 end
 
@@ -459,13 +459,25 @@ local function setFrozen(on)
     end)
 end
 
+-- Диагностика краша при перезагрузке: true = не запускать сетевой запрос курса при старте.
+local NO_AUTO_RATE = false
+local activeEffilTask = nil
+
 function onScriptTerminate(scr)
-    if scr == thisScript() then setFrozen(false) end
+    if scr ~= thisScript() then return end
+    setFrozen(false)
+    -- не оставляем живой effil-поток к моменту закрытия Lua-состояния
+    if activeEffilTask then
+        pcall(function() activeEffilTask:cancel(0) end)
+        activeEffilTask = nil
+    end
+    collectgarbage('collect')
+    collectgarbage('collect')
 end
 
 local function runTask(taskFunction)
     if state.working then
-        notify('Çàíÿòî', 'Óæå âûïîëíÿåòñÿ äðóãàÿ îïåðàöèÿ.', 'warn')
+        notify('Занято', 'Уже выполняется другая операция.', 'warn')
         return
     end
 
@@ -479,7 +491,7 @@ local function runTask(taskFunction)
         local ok, res = pcall(taskFunction, send)
         setFrozen(false)
         if not ok then
-            notify('Îøèáêà', tostring(res):sub(1, 90), 'err')
+            notify('Ошибка', tostring(res):sub(1, 90), 'err')
             if sampIsDialogActive() then sampCloseCurrentDialogWithButton(0) end
         elseif res == true then
             Actions.markService()
@@ -545,7 +557,7 @@ local function withdrawReport(cards)
     if total <= 0 then
         for _, card in ipairs(cards) do total = total + card.btc end
     end
-    return 'Ñíÿòî: ' .. total .. ' BTC (ñ âèäåîêàðò: ' .. #cards .. ')'
+    return 'Снято: ' .. total .. ' BTC (с видеокарт: ' .. #cards .. ')'
 end
 
 local function waitFillSettle(stampBefore)
@@ -585,7 +597,7 @@ local function fillReport(cards, stampBefore)
     end
 
     if failed == #filled then
-        return { 'Óðîâåíü æèäêîñòè íå èçìåíèëñÿ.', 'Âîçìîæíî, ó âàñ íåò îõëàæäàéêè.' }, 'fail'
+        return { 'Уровень жидкости не изменился.', 'Возможно, у вас нет охлаждайки.' }, 'fail'
     end
 
     local portionsMin, portionsMax, levelMin, levelMax = 99, 0, 101, -1
@@ -601,20 +613,20 @@ local function fillReport(cards, stampBefore)
     local lo, hi = floor(levelMin), floor(levelMax)
     local levelText = lo == hi and (lo .. '%') or (lo .. '-' .. hi .. '%')
     local lines = {
-        'Çàëèòî âèäåîêàðò: ' .. #good .. ' (ïî ' .. portionsText .. ' ïîðöèè)',
-        'Óðîâåíü æèäêîñòè: ' .. levelText,
+        'Залито видеокарт: ' .. #good .. ' (по ' .. portionsText .. ' порции)',
+        'Уровень жидкости: ' .. levelText,
     }
     if failed > 0 then
-        lines[#lines + 1] = 'Íå çàëèòî: ' .. failed .. ' øò. Ïðîâåðüòå îõëàæäàéêó.'
+        lines[#lines + 1] = 'Не залито: ' .. failed .. ' шт. Проверьте охлаждайку.'
         return lines, 'partial'
     end
     return lines, 'ok'
 end
 
 local function reportFillFailure(lines)
-    notify('Íå óäàëîñü çàëèòü æèäêîñòü', lines, 'err')
-    local extra = state.fillMsg and (' Ñåðâåð: {FFFF00}' .. state.fillMsg:sub(1, 80)) or ''
-    chat('{FF4B4B}Íå óäàëîñü çàëèòü æèäêîñòü{FFFFFF} - óðîâåíü íå èçìåíèëñÿ, âîçìîæíî íåò îõëàæäàéêè.' .. extra)
+    notify('Не удалось залить жидкость', lines, 'err')
+    local extra = state.fillMsg and (' Сервер: {FFFF00}' .. state.fillMsg:sub(1, 80)) or ''
+    chat('{FF4B4B}Не удалось залить жидкость{FFFFFF} - уровень не изменился, возможно нет охлаждайки.' .. extra)
 end
 
 local function beginFill()
@@ -628,7 +640,7 @@ end
 function Actions.withdraw()
     if not requireBasement() then return end
     local cards = filterCards(function(card) return card.btc >= 1 end)
-    if #cards == 0 then return notify('Ñíÿòèå', 'Íåò êðèïòîâàëþòû äëÿ ñíÿòèÿ.', 'info') end
+    if #cards == 0 then return notify('Снятие', 'Нет криптовалюты для снятия.', 'info') end
 
     state.withdrawn = { btc = 0 }
     state.beforeWithdraw = state.earnings.btc
@@ -636,7 +648,7 @@ function Actions.withdraw()
     runTask(function(send)
         stepWithdraw(send, listId, cards)
         wait(100)
-        notify('Ñíÿòèå BTC', { withdrawReport(cards) }, 'ok')
+        notify('Снятие BTC', { withdrawReport(cards) }, 'ok')
         return true
     end)
 end
@@ -645,7 +657,7 @@ function Actions.fill(percent)
     if not requireBasement() then return end
     local threshold = percent or cfg.useCoolantPercent
     local cards = filterCards(function(card) return card.coolant < threshold end)
-    if #cards == 0 then return notify('Îõëàæäåíèå', 'Âî âñåõ âèäåîêàðòàõ äîñòàòî÷íî æèäêîñòè.', 'info') end
+    if #cards == 0 then return notify('Охлаждение', 'Во всех видеокартах достаточно жидкости.', 'info') end
 
     local listId = state.listDialog
     local stamp  = state.cardStamp
@@ -662,9 +674,9 @@ function Actions.fill(percent)
         if status == 'fail' then
             reportFillFailure(lines)
         elseif status == 'partial' then
-            notify('Çàëèâêà æèäêîñòè', lines, 'warn')
+            notify('Заливка жидкости', lines, 'warn')
         elseif #lines > 0 then
-            notify('Çàëèâêà æèäêîñòè', lines, 'info')
+            notify('Заливка жидкости', lines, 'info')
         end
         return status ~= 'fail'
     end)
@@ -674,7 +686,7 @@ function Actions.switchCards(enable)
     if not requireBasement() then return end
     local cards = filterCards(function(card) return card.working ~= enable end)
     if #cards == 0 then
-        return notify('Âèäåîêàðòû', 'Âèäåîêàðòû è òàê óæå ' .. (enable and 'âêëþ÷åíû.' or 'âûêëþ÷åíû.'), 'info')
+        return notify('Видеокарты', 'Видеокарты и так уже ' .. (enable and 'включены.' or 'выключены.'), 'info')
     end
 
     local listId = state.listDialog
@@ -690,21 +702,21 @@ function Actions.switchCards(enable)
             for _, card in ipairs(cards) do
                 local now = fresh[card.index]
                 if now and now.working ~= enable then
-                    failed[#failed + 1] = '¹' .. (card.shelf or (card.index + 1))
+                    failed[#failed + 1] = '№' .. (card.shelf or (card.index + 1))
                 end
             end
         end
 
         local done = #cards - #failed
         if done > 0 then
-            notify('Âèäåîêàðòû', (enable and 'Âêëþ÷åíî' or 'Âûêëþ÷åíî') .. ' âèäåîêàðò: ' .. done,
+            notify('Видеокарты', (enable and 'Включено' or 'Выключено') .. ' видеокарт: ' .. done,
                 enable and 'ok' or 'warn')
         end
         if #failed > 0 then
             local text = table.concat(failed, ', ')
-            if #text > 30 then text = #failed .. ' øò.' end
-            notify(enable and 'Íå óäàëîñü âêëþ÷èòü' or 'Íå óäàëîñü âûêëþ÷èòü',
-                { 'Íå èçìåíèëèñü: ' .. text, enable and 'Âîçìîæíî, íåò îõëàæäàéêè.' or 'Ïîïðîáóéòå åù¸ ðàç.' }, 'err')
+            if #text > 30 then text = #failed .. ' шт.' end
+            notify(enable and 'Не удалось включить' or 'Не удалось выключить',
+                { 'Не изменились: ' .. text, enable and 'Возможно, нет охлаждайки.' or 'Попробуйте ещё раз.' }, 'err')
         end
         return done > 0
     end)
@@ -717,20 +729,20 @@ local function notifyIfNothingToDo()
         if not card.working or card.btc >= 1 then return end
         if card.coolant < cfg.useCoolantPercent then lowCoolant = lowCoolant + 1 end
     end
-    local lines = { 'Ðàáîòàþò: ' .. #state.cards .. ', ñíèìàòü íå÷åãî.' }
-    if lowCoolant > 0 then lines[2] = 'Æèäêîñòè ìàëî: ' .. lowCoolant .. ' øò.' end
-    notify('Òóò íå÷åãî äåëàòü', lines, lowCoolant > 0 and 'info' or 'ok')
+    local lines = { 'Работают: ' .. #state.cards .. ', снимать нечего.' }
+    if lowCoolant > 0 then lines[2] = 'Жидкости мало: ' .. lowCoolant .. ' шт.' end
+    notify('Тут нечего делать', lines, lowCoolant > 0 and 'info' or 'ok')
 end
 
 local function warnNoCooling()
     local list = {}
     for _, card in ipairs(state.cards) do
-        if not card.working and card.coolant < 1 then list[#list + 1] = '¹' .. (card.shelf or (card.index + 1)) end
+        if not card.working and card.coolant < 1 then list[#list + 1] = '№' .. (card.shelf or (card.index + 1)) end
     end
     if #list == 0 then return end
     local text = table.concat(list, ', ')
-    if #text > 34 then text = #list .. ' øò.' end
-    notify('Íåò îõëàæäåíèÿ', { 'Íå ðàáîòàþò áåç æèäêîñòè: ' .. text, 'Çàëåéòå îõëàæäàéêó.' }, 'err')
+    if #text > 34 then text = #list .. ' шт.' end
+    notify('Нет охлаждения', { 'Не работают без жидкости: ' .. text, 'Залейте охлаждайку.' }, 'err')
 end
 
 function Actions.auto(manual)
@@ -745,7 +757,7 @@ function Actions.auto(manual)
     end
 
     if #toWithdraw == 0 and #toEnable == 0 then
-        if manual then notify('Àâòî ðåæèì', 'Âêëþ÷¸í. Ñåé÷àñ äåëàòü íå÷åãî.', 'info') end
+        if manual then notify('Авто режим', 'Включён. Сейчас делать нечего.', 'info') end
         return
     end
 
@@ -778,7 +790,7 @@ function Actions.auto(manual)
 
         local lines = {}
         if #toWithdraw > 0 then table.insert(lines, withdrawReport(toWithdraw)) end
-        if #toEnable > 0 then table.insert(lines, 'Âêëþ÷åíî âèäåîêàðò: ' .. #toEnable) end
+        if #toEnable > 0 then table.insert(lines, 'Включено видеокарт: ' .. #toEnable) end
         local fillLines, fillStatus = fillReport(toFill, fillStamp)
         local kind = 'ok'
         if fillStatus == 'fail' then
@@ -787,7 +799,7 @@ function Actions.auto(manual)
             for _, line in ipairs(fillLines) do table.insert(lines, line) end
             if fillStatus == 'partial' then kind = 'warn' end
         end
-        if #lines > 0 then notify('Àâòî ðåæèì', lines, kind) end
+        if #lines > 0 then notify('Авто режим', lines, kind) end
         return #toWithdraw > 0 or fillStatus ~= 'fail'
     end)
 end
@@ -808,7 +820,7 @@ local RATE_SOURCES = {
     { name = 'Coinbase',
       urls = { 'https://api.coinbase.com/v2/prices/BTC-USD/spot' },
       calc = function(d) return tonumber(d[1].data.amount) end },
-    { name = 'Coinbase (êóðñû)',
+    { name = 'Coinbase (курсы)',
       urls = { 'https://api.coinbase.com/v2/exchange-rates?currency=BTC' },
       calc = function(d) return tonumber(d[1].data.rates.USD) end },
 }
@@ -824,28 +836,31 @@ end
 
 local function downloadEffil(url)
     local okEffil, effil = pcall(require, 'effil')
-    if not okEffil then return nil, 'íåò effil' end
+    if not okEffil then return nil, 'нет effil' end
     local runner = effil.thread(function(u)
         local okr, requests = pcall(require, 'requests')
-        if not okr then return nil, 'íåò requests' end
+        if not okr then return nil, 'нет requests' end
         local ok, resp = pcall(requests.get, u, { headers = { ['User-Agent'] = 'Mozilla/5.0' } })
         if ok and resp and resp.status_code == 200 then return resp.text end
-        return nil, 'íåò îòâåòà'
+        return nil, 'нет ответа'
     end)
     local task = runner(url)
+    activeEffilTask = task
     local startedAt = os.clock()
     while true do
         local st = task:status()
         if st ~= 'running' and st ~= 'paused' then break end
         if os.clock() - startedAt > 8 then
             pcall(function() task:cancel(0) end)
-            return nil, 'òàéìàóò'
+            activeEffilTask = nil
+            return nil, 'таймаут'
         end
         wait(50)
     end
-    if task:status() ~= 'completed' then return nil, 'íåò îòâåòà' end
+    if task:status() ~= 'completed' then return nil, 'нет ответа' end
     local body, why = task:get()
-    if not body or #body == 0 then return nil, why or 'íåò îòâåòà' end
+    activeEffilTask = nil
+    if not body or #body == 0 then return nil, why or 'нет ответа' end
     return body
 end
 
@@ -855,7 +870,7 @@ local function downloadAsync(url)
         if body then return body end
         if IS_MOBILE then return nil, why end
     end
-    if type(downloadUrlToFile) ~= 'function' then return nil, 'íåò çàãðóç÷èêà' end
+    if type(downloadUrlToFile) ~= 'function' then return nil, 'нет загрузчика' end
     ensureConfigDir()
     local tmpPath = CONFIG_DIR .. '/rate.tmp'
     os.remove(tmpPath)
@@ -873,16 +888,16 @@ local function downloadAsync(url)
 
     local body = readWholeFile(tmpPath)
     os.remove(tmpPath)
-    if not body then return nil, 'íåò îòâåòà' end
+    if not body then return nil, 'нет ответа' end
     return body
 end
 
 local wininet
 local function downloadSync(url)
-    if IS_MOBILE then return nil, 'íåò wininet' end
+    if IS_MOBILE then return nil, 'нет wininet' end
     if not wininet then
         local ok, lib = pcall(ffi.load, 'wininet')
-        if not ok then return nil, 'íåò wininet' end
+        if not ok then return nil, 'нет wininet' end
         for _, declaration in ipairs({
             'void* InternetOpenA(const char* agent, unsigned long access, const char* proxy, const char* bypass, unsigned long flags);',
             'void* InternetOpenUrlA(void* hNet, const char* url, const char* headers, unsigned long hdrLen, unsigned long flags, uintptr_t ctx);',
@@ -894,7 +909,7 @@ local function downloadSync(url)
     end
 
     local net = wininet.InternetOpenA('Mozilla/5.0 (Windows NT 10.0; Win64; x64)', 0, nil, nil, 0)
-    if net == nil then return nil, 'íåò îòâåòà' end
+    if net == nil then return nil, 'нет ответа' end
 
     local timeoutMs = ffi.new('unsigned long[1]', 3000)
     for _, option in ipairs({ 2, 5, 6 }) do wininet.InternetSetOptionA(net, option, timeoutMs, 4) end
@@ -902,7 +917,7 @@ local function downloadSync(url)
     local handle = wininet.InternetOpenUrlA(net, url, nil, 0, 0x80000000 + 0x04000000, 0)
     if handle == nil then
         wininet.InternetCloseHandle(net)
-        return nil, 'íåò îòâåòà'
+        return nil, 'нет ответа'
     end
 
     local buffer, got, parts, total = ffi.new('char[4096]'), ffi.new('unsigned long[1]'), {}, 0
@@ -913,7 +928,7 @@ local function downloadSync(url)
     wininet.InternetCloseHandle(handle)
     wininet.InternetCloseHandle(net)
 
-    if total == 0 then return nil, 'íåò îòâåòà' end
+    if total == 0 then return nil, 'нет ответа' end
     return table.concat(parts)
 end
 
@@ -923,7 +938,7 @@ local function downloadJson(url, useWinInet)
     if not body then return nil, reason end
 
     local ok, data = pcall(json.decode, body)
-    if not ok or type(data) ~= 'table' then return nil, 'îòâåò íå JSON' end
+    if not ok or type(data) ~= 'table' then return nil, 'ответ не JSON' end
     return data
 end
 
@@ -945,7 +960,7 @@ local function fetchRate(useWinInet, sourceLimit)
             if value and value >= RATE_MIN and value <= RATE_MAX then
                 return floor(value + 0.5), source.name
             end
-            reason = 'íåâåðíûå äàííûå'
+            reason = 'неверные данные'
         end
         errors[#errors + 1] = source.name .. ': ' .. reason
     end
@@ -987,12 +1002,12 @@ local function updateRate(manual, afterDone, silent)
             rateState.source = sourceName
             saveConfig()
             if not silent then
-                notify('Êóðñ BTC', { 'Îáíîâë¸í: ' .. fmtNum(value) .. ' ðóá.', 'Èñòî÷íèê: ' .. sourceName }, 'ok')
+                notify('Курс BTC', { 'Обновлён: ' .. fmtNum(value) .. ' руб.', 'Источник: ' .. sourceName }, 'ok')
             end
         elseif not silent then
-            local lines = { 'Êóðñ íå èçìåí¸í.' }
+            local lines = { 'Курс не изменён.' }
             for i = 1, math.min(#errors, 4) do lines[#lines + 1] = errors[i] end
-            notify('Íå óäàëîñü îáíîâèòü êóðñ', lines, 'err')
+            notify('Не удалось обновить курс', lines, 'err')
         end
         if afterDone then afterDone() end
     end)
@@ -1637,14 +1652,14 @@ end
 
 local function drawFooter()
     if not (state.manualOpen and not isListOpen()) then
-        drawText(Font.medium11, 'Áîëüøå áèòêîâ  áîëüøå âîçìîæíîñòåé', 921.5, 530.5, rgba(Palette.dim), 'r')
+        drawText(Font.medium11, 'Больше битков — больше возможностей', 921.5, 530.5, rgba(Palette.dim), 'r')
         drawHLine(938.5, 961.5, 526, rgba(0x262C38))
         return
     end
     fillRoundRect(159, 507, 802.5, 29, rgba(0x1E1707), 8)
     strokeRoundRect(159, 507, 802.5, 29, rgba(Palette.gold, 0.40), 8)
     drawIcon('warn', 18, 179, 521.5, rgba(Palette.gold))
-    drawText(Font.medium125, 'Îñíîâíîé ôóíêöèîíàë ðàáîòàåò òîëüêî â ïîäâàëå ìàéíèíãà  ïîäîéäèòå ê âèäåîêàðòàì è îòêðîéòå èõ' .. (IS_MOBILE and '.' or ' (Alt).'),
+    drawText(Font.medium125, 'Основной функционал работает только в подвале майнинга — подойдите к видеокартам и откройте их' .. (IS_MOBILE and '.' or ' (Alt).'),
         197, 525.7, rgba(0xF3D9A4))
 end
 
@@ -1686,7 +1701,7 @@ local function drawHeader()
 
     drawText(Font.title, 'MINING ', 136, 42.5, rgba(Palette.white))
     drawText(Font.title, 'TOOLS', 136 + textWidth(Font.title, 'MINING '), 42.5, rgba(Palette.green))
-    drawText(Font.subtitle, 'Óïðàâëåíèå ìàéíèíãîì è îõëàæäåíèåì', 136.5, 64, rgba(Palette.muted))
+    drawText(Font.subtitle, 'Управление майнингом и охлаждением', 136.5, 64, rgba(Palette.muted))
 
     local on = cfg.active
     local pClicked, pHov = hitArea('##power', 720, 22, 112, 32)
@@ -1695,12 +1710,12 @@ local function drawHeader()
     if pClicked then
         cfg.active = not cfg.active
         on = cfg.active
-        notify('Mining Tools', on and 'Ñêðèïò âêëþ÷åí.' or 'Ñêðèïò îòêëþ÷¸í.', on and 'ok' or 'warn')
+        notify('Mining Tools', on and 'Скрипт включен.' or 'Скрипт отключён.', on and 'ok' or 'warn')
     end
     local sc = on and 0x1EE8B4 or 0x6B7488
     if on then glowCircle(732, 37.5, 4.5, sc, 0.5, 6) end
     fillCircle(732, 37.5, 4.5, rgba(sc))
-    drawText(Font.bold12, on and 'ÀÊÒÈÂÍÎ' or 'ÏÀÓÇÀ', 746.5, 42.3, rgba(on and 0x3DDBB0 or Palette.muted))
+    drawText(Font.bold12, on and 'АКТИВНО' or 'ПАУЗА', 746.5, 42.3, rgba(on and 0x3DDBB0 or Palette.muted))
 
     fillRoundRect(844, 24, 65, 27.5, rgba(0x0B0D16), 8)
     strokeRoundRect(844, 24, 65, 27.5, rgba(0x1F2430), 8)
@@ -1738,7 +1753,7 @@ local TG_URL = 'https://t.me/edward_scripts'
 local function openUrl(url)
     if IS_MOBILE then
         pcall(function() imgui.SetClipboardText(url) end)
-        notify('Telegram', { 'Ññûëêà ñêîïèðîâàíà:', url }, 'info')
+        notify('Telegram', { 'Ссылка скопирована:', url }, 'info')
         pcall(os.execute, 'am start -a android.intent.action.VIEW -d "' .. url .. '"')
         return
     end
@@ -1853,10 +1868,10 @@ local function drawFarmPanel()
     local pulse = 0.5 + 0.5 * sin(os.clock() * 3)
     glowCircle(30, py + 15, 3.2, Palette.green, 0.35 * pulse, 5)
     fillCircle(30, py + 15, 3.2, rgba(Palette.green, 0.6 + 0.4 * pulse))
-    drawText(Font.bold11, 'ÔÅÐÌÀ', 40, py + 19, rgba(0xB7C0D0))
+    drawText(Font.bold11, 'ФЕРМА', 40, py + 19, rgba(0xB7C0D0))
     drawHLine(px + 10, px + pw - 10, py + 28, rgba(Palette.divider))
 
-    drawFarmRow('Ðàáîòàþò', st.real and (st.working .. ' èç ' .. st.total) or '', py + 48, st.real and (st.working == st.total and 0x3DDBB0 or 0xFFA53D) or Palette.muted)
+    drawFarmRow('Работают', st.real and (st.working .. ' из ' .. st.total) or '—', py + 48, st.real and (st.working == st.total and 0x3DDBB0 or 0xFFA53D) or Palette.muted)
 
     if st.real then
         for i = 1, min(st.total, 24) do
@@ -1875,12 +1890,12 @@ local function drawFarmPanel()
             end
         end
     else
-        drawText(Font.medium11, 'îòêðîéòå âèäåîêàðòû', 72, gy + 12, rgba(Palette.dim), 'c')
-        drawText(Font.medium11, 'â ïîäâàëå ìàéíèíãà', 72, gy + 28, rgba(Palette.dim), 'c')
+        drawText(Font.medium11, 'откройте видеокарты', 72, gy + 12, rgba(Palette.dim), 'c')
+        drawText(Font.medium11, 'в подвале майнинга', 72, gy + 28, rgba(Palette.dim), 'c')
     end
 
-    drawFarmRow('Ê ñíÿòèþ', st.real and tostring(st.ready) or '', ay, st.ready > 0 and 0xFFA53D or Palette.muted)
-    drawFarmRow('Æèäêîñòü', st.real and (floor(st.coolant) .. '%') or '', ay + 24, 0x3BB8FF)
+    drawFarmRow('К снятию', st.real and tostring(st.ready) or '—', ay, st.ready > 0 and 0xFFA53D or Palette.muted)
+    drawFarmRow('Жидкость', st.real and (floor(st.coolant) .. '%') or '—', ay + 24, 0x3BB8FF)
     fillRoundRect(26, ay + 31, 92, 5, rgba(0x141B28), 2.5)
     local pct = st.real and clamp(st.coolant / 100, 0, 1) or 0
     if pct > 0.02 then
@@ -1927,37 +1942,37 @@ end
 local function drawSidebar()
     gradientRoundRect(0, 82, 144, 462, 0x090D16, 0x080B12, 1, 'v', 10, 10, 10, 14)
     strokeRoundRect(0, 82, 144, 462, rgba(Palette.sideLine), 10, 10, 10, 14)
-    if drawNavItem('##nav1', 101, 'Ãëàâíàÿ', cfg.page == 1, false) then cfg.page = 1; saveConfig() end
-    if drawNavItem('##nav3', 153, 'Àíàëèòèêà', cfg.page == 3, 'chart') then cfg.page = 3; saveConfig() end
-    if drawNavItem('##nav2', 205, 'Íàñòðîéêè', cfg.page == 2, true) then cfg.page = 2; saveConfig() end
+    if drawNavItem('##nav1', 101, 'Главная', cfg.page == 1, false) then cfg.page = 1; saveConfig() end
+    if drawNavItem('##nav3', 153, 'Аналитика', cfg.page == 3, 'chart') then cfg.page = 3; saveConfig() end
+    if drawNavItem('##nav2', 205, 'Настройки', cfg.page == 2, true) then cfg.page = 2; saveConfig() end
     drawSidebarFooterImpl()
 end
 
 local HINTS = {
     threshold = {
-        title = 'Çàëèâêà æèäêîñòè', icon = 'droplet', col = 0x2EB8FF,
+        title = 'Заливка жидкости', icon = 'droplet', col = 0x2EB8FF,
         blocks = {
-            { kind = 'p', lines = { 'Îäíà îõëàæäàéêà äà¸ò +50% æèäêîñòè,', 'äâå îõëàæäàéêè  +100%.' } },
-            { kind = 'ex', col = 0x2EB8FF, title = '×òî çàëèâàåòñÿ',
-              lines = { 'Êàðòû, ãäå æèäêîñòè ìåíüøå 50%', 'Áîëüøå 50%  îñòàþòñÿ êàê åñòü' } },
-            { kind = 'p', lines = { 'Êíîïêà «ÇÀËÈÒÜ» ëü¸ò ñòîëüêî îõëàæäàåê,', 'ñêîëüêî âûáðàíî: 1 èëè 2.' } },
-            { kind = 'ex', col = 0xF5A623, title = 'Àâòî ðåæèì',
-              lines = { 'Çàëèâàåò ïî òîìó æå ïðàâèëó òîëüêî', 'âûêëþ÷åííûå âèäåîêàðòû. Ðàáîòàþùèå íå òðîãàåò.' } },
+            { kind = 'p', lines = { 'Одна охлаждайка даёт +50% жидкости,', 'две охлаждайки — +100%.' } },
+            { kind = 'ex', col = 0x2EB8FF, title = 'Что заливается',
+              lines = { 'Карты, где жидкости меньше 50%', 'Больше 50% — остаются как есть' } },
+            { kind = 'p', lines = { 'Кнопка «ЗАЛИТЬ» льёт столько охлаждаек,', 'сколько выбрано: 1 или 2.' } },
+            { kind = 'ex', col = 0xF5A623, title = 'Авто режим',
+              lines = { 'Заливает по тому же правилу только', 'выключенные видеокарты. Работающие не трогает.' } },
         },
     },
     auto = {
-        title = 'Àâòî ðåæèì', icon = 'bolt', col = 0xF5A623,
+        title = 'Авто режим', icon = 'bolt', col = 0xF5A623,
         blocks = {
-            { kind = 'p', lines = { 'Ñðàáàòûâàåò ñàì ïðè îòêðûòèè äèàëîãà', 'ñ âèäåîêàðòàìè è äåëàåò òîëüêî íóæíîå:' } },
+            { kind = 'p', lines = { 'Срабатывает сам при открытии диалога', 'с видеокартами и делает только нужное:' } },
             { kind = 'steps', items = {
-                { 'Ñíèìàåò BTC ñ êàðò, ãäå îí åñòü (õîòü 1)' },
-                { 'Âêëþ÷àåò âûêëþ÷åííûå âèäåîêàðòû' },
-                { 'Çàëèâàåò æèäêîñòü â âûêëþ÷åííûå êàðòû,', 'åñëè å¸ ìåíüøå 50%' },
+                { 'Снимает BTC с карт, где он есть (хоть 1)' },
+                { 'Включает выключенные видеокарты' },
+                { 'Заливает жидкость в выключенные карты,', 'если её меньше 50%' },
             } },
-            { kind = 'ex', col = 0x2EE6B0, title = 'Ïðèìåð 1: ïî 9 BTC, êàðòû âûêëþ÷åíû',
-              lines = { 'Ñíèìåò BTC, âêëþ÷èò êàðòû, çàëü¸ò æèäêîñòü' } },
-            { kind = 'ex', col = 0x2EB8FF, title = 'Ïðèìåð 2: 2-4 BTC, êàðòû ðàáîòàþò',
-              lines = { 'Òîëüêî ñíèìåò BTC. Íå âêëþ÷èò è íå çàëü¸ò' } },
+            { kind = 'ex', col = 0x2EE6B0, title = 'Пример 1: по 9 BTC, карты выключены',
+              lines = { 'Снимет BTC, включит карты, зальёт жидкость' } },
+            { kind = 'ex', col = 0x2EB8FF, title = 'Пример 2: 2-4 BTC, карты работают',
+              lines = { 'Только снимет BTC. Не включит и не зальёт' } },
         },
     },
 }
@@ -2054,8 +2069,8 @@ end
 local function drawMining()
     drawCard(159, 96, 365, 262)
     drawPickaxe(187.5, 124, 24, rgba(0x22E3B0), 'single')
-    drawCardHeader(159, 96, 365, 'ÌÀÉÍÈÍÃ', 215)
-    drawStatusPill(419, 111, 90, 25, cfg.active and 'ÀÊÒÈÂÅÍ' or 'ÏÀÓÇÀ', cfg.active, false)
+    drawCardHeader(159, 96, 365, 'МАЙНИНГ', 215)
+    drawStatusPill(419, 111, 90, 25, cfg.active and 'АКТИВЕН' or 'ПАУЗА', cfg.active, false)
 
     glowCircle(219, 204.5, 33.5, Palette.orange, 0.10, 9)
     local vs = drawList.VtxBuffer.Size
@@ -2064,35 +2079,35 @@ local function drawMining()
     drawList:AddCircle(toScreen(219, 204.5), 33 * SCALE, rgba(0xF7931A, 0.45), 56, 1.2 * SCALE)
     drawBitcoinLogo(219.5, 204.5, 1.05, rgba(0xFFA53D))
 
-    drawText(Font.medium145, 'Áèòêè (BTC)', 275.5, 181, rgba(Palette.text))
+    drawText(Font.medium145, 'Битки (BTC)', 275.5, 181, rgba(Palette.text))
     local curBtc = isDemo() and DEMO.btc or state.earnings.btc
     local withdrawnBtc = state.withdrawn.btc > 0 and state.withdrawn.btc
         or (state.beforeWithdraw and max(0, state.beforeWithdraw - state.earnings.btc)) or 0
     local blockLeft = 509
     if withdrawnBtc > 0 and not isDemo() then
         local numStr = fmtNum(withdrawnBtc)
-        local rubStr = '\226\137\136 ' .. fmtNum(withdrawnBtc * cfg.rate) .. u8(' ðóá')
-        local blockW = max(textWidth(Font.number30, numStr), textWidth(Font.medium14, rubStr), textWidth(Font.medium145, 'Ñíÿòî'))
+        local rubStr = '\226\137\136 ' .. fmtNum(withdrawnBtc * cfg.rate) .. u8(' руб')
+        local blockW = max(textWidth(Font.number30, numStr), textWidth(Font.medium14, rubStr), textWidth(Font.medium145, 'Снято'))
         blockLeft = 509 - blockW
         drawList:AddLine(toScreen(blockLeft - 16, 178), toScreen(blockLeft - 16, 252), rgba(Palette.divider), 1 * SCALE)
-        drawText(Font.medium145, 'Ñíÿòî', 509, 181, rgba(Palette.text), 'r')
+        drawText(Font.medium145, 'Снято', 509, 181, rgba(Palette.text), 'r')
         drawText(Font.number30, numStr, 509, 215.8, rgba(0x2EE6B0), 'r')
         drawText(Font.medium14, rubStr, 509, 243, rgba(0x2EE6B0, 0.6), 'r')
     end
     drawText(Font.number30, fmtNum(curBtc), 274, 215.8, rgba(Palette.white))
     if state.beforeWithdraw and not isDemo() then
         local nx = 274 + textWidth(Font.number30, fmtNum(state.earnings.btc)) + 14
-        local was = 'áûëî ' .. fmtNum(state.beforeWithdraw)
+        local was = 'было ' .. fmtNum(state.beforeWithdraw)
         if nx + textWidth(Font.medium14, was) < blockLeft - 26 then
             drawText(Font.medium14, was, nx, 214.8, rgba(0x4E5769))
         end
     end
-    drawText(Font.medium14, '\226\137\136 ' .. fmtNum((isDemo() and DEMO.btc or state.earnings.btc) * cfg.rate) .. u8(' ðóá'), 273.5, 243, rgba(0x7F889B))
+    drawText(Font.medium14, '\226\137\136 ' .. fmtNum((isDemo() and DEMO.btc or state.earnings.btc) * cfg.rate) .. u8(' руб'), 273.5, 243, rgba(0x7F889B))
     drawHLine(176, 509, 266, rgba(Palette.divider))
 
     local clicked, hv = drawBigButton('##withdraw', 175, 282, 334, 61.5, 0x04775D, 0x033848, 0.62, 0.36, 0x2A8C79, 0x10C090)
     drawIcon('database', 24, 227, 313.5, rgba(mixColor(0x7AF0C8, 0xB0FFE4, hv)))
-    drawText(Font.bold16, 'ÑÍßÒÜ ÊÐÈÏÒÓ', 258, 319.6, rgba(0xEAFFF7))
+    drawText(Font.bold16, 'СНЯТЬ КРИПТУ', 258, 319.6, rgba(0xEAFFF7))
     drawIcon('chevron', 18, 478 + hv * 2, 313.5, rgba(0x7FE8D4))
     if clicked then Actions.withdraw() end
 end
@@ -2100,25 +2115,25 @@ end
 local function drawCooling()
     drawCard(539, 96, 422, 262)
     drawIcon('snowflake', 28, 570.5, 123.5, rgba(Palette.ice))
-    drawCardHeader(539, 96, 422, 'ÎÕËÀÆÄÅÍÈÅ', 599)
+    drawCardHeader(539, 96, 422, 'ОХЛАЖДЕНИЕ', 599)
     local minCoolant = isDemo() and DEMO.coolant or state.minCoolant
     local on = minCoolant >= cfg.useCoolantPercent
-    drawStatusPill(844, 111, 101, 25, on and 'Â ÍÎÐÌÅ' or 'ÇÀËÈÂÊÀ', on, true)
+    drawStatusPill(844, 111, 101, 25, on and 'В НОРМЕ' or 'ЗАЛИВКА', on, true)
 
     glowCircle(577.5, 180, 18, 0x1A6FB8, 0.22, 7)
     fillCircle(577.5, 180, 18, rgba(0x0B1A2B))
     drawIcon('droplet', 24, 577.5, 180, rgba(0x3BB5FF))
 
-    drawText(Font.medium14, 'Çàëèâêà æèäêîñòè', 605.5, 182, rgba(0xA9B2C3))
+    drawText(Font.medium14, 'Заливка жидкости', 605.5, 182, rgba(0xA9B2C3))
     local thrHover = isMouseOver(559, 163, 235, 74)
-    drawInfoBadge(605.5 + textWidth(Font.medium14, 'Çàëèâêà æèäêîñòè') + 14, 177, thrHover)
+    drawInfoBadge(605.5 + textWidth(Font.medium14, 'Заливка жидкости') + 14, 177, thrHover)
     if thrHover then currentHint = { HINTS.threshold, 559, 244 } end
     local portions = cfg.coolantPortions == 2 and 2 or 1
     drawText(Font.number30, '+' .. (portions * 50) .. '%', 604.5, 226.3, rgba(Palette.white))
 
     fillRoundRect(810, 179, 130, 48.5, rgba(0x0A1321), 8)
     strokeRoundRect(810, 179, 130, 48.5, rgba(0x1A2536), 8)
-    drawText(Font.regular12, 'Òåêóùèé óðîâåíü', 821, 198, rgba(0x7D8A9C))
+    drawText(Font.regular12, 'Текущий уровень', 821, 198, rgba(0x7D8A9C))
     drawText(Font.bold13, floor(minCoolant) .. '%', 820.5, 218, rgba(0x3BB8FF))
 
     for i = 1, 2 do
@@ -2130,13 +2145,13 @@ local function drawCooling()
         else
             pressed = drawBigButton('##fp' .. i, bx, 250, 180, 46, 0x141B29, 0x0D121C, 0.52, 0.48, 0x2A3447, 0x3A4A66)
         end
-        drawText(Font.bold13, i == 1 and '1 ÎÕËÀÆÄÀÉÊÀ' or '2 ÎÕËÀÆÄÀÉÊÈ', bx + 90, 268, rgba(sel and 0xFFFFFF or Palette.text), 'c')
-        drawText(Font.medium11, '+' .. (i * 50) .. '% æèäêîñòè', bx + 90, 283, rgba(sel and 0xCFE6FF or Palette.muted), 'c')
+        drawText(Font.bold13, i == 1 and '1 ОХЛАЖДАЙКА' or '2 ОХЛАЖДАЙКИ', bx + 90, 268, rgba(sel and 0xFFFFFF or Palette.text), 'c')
+        drawText(Font.medium11, '+' .. (i * 50) .. '% жидкости', bx + 90, 283, rgba(sel and 0xCFE6FF or Palette.muted), 'c')
         if pressed and not sel then cfg.coolantPortions = i; saveConfig() end
     end
 
     local clicked = drawBigButton('##fillbtn', 565, 306, 372.5, 40, 0x0875CC, 0x00469A, 0.52, 0.48, 0x2B86D6, 0x1A6FE0)
-    local label = portions == 1 and 'ÇÀËÈÒÜ 1 ÎÕËÀÆÄÀÉÊÓ' or 'ÇÀËÈÒÜ 2 ÎÕËÀÆÄÀÉÊÈ'
+    local label = portions == 1 and 'ЗАЛИТЬ 1 ОХЛАЖДАЙКУ' or 'ЗАЛИТЬ 2 ОХЛАЖДАЙКИ'
     local total = 31 + textWidth(Font.bold135, label)
     local startX = 565 + (372.5 - total) / 2
     drawIcon('droplet', 21, startX + 10.5, 326, rgba(0xF4FAFF))
@@ -2147,7 +2162,7 @@ end
 local function drawQuick()
     drawCard(159, 372, 802.5, 128)
     drawIcon('bolt', 21, 184.5, 396, rgba(0xD4E6FF))
-    drawText(Font.bold14, 'ÁÛÑÒÐÛÅ ÄÅÉÑÒÂÈß', 207.5, 400.4, rgba(Palette.white))
+    drawText(Font.bold14, 'БЫСТРЫЕ ДЕЙСТВИЯ', 207.5, 400.4, rgba(Palette.white))
 
     local y, h = 421, 64
 
@@ -2172,25 +2187,25 @@ local function drawQuick()
     end
     if cardsTotal > 0 then
         local allOn = cardsOn == cardsTotal
-        drawText(Font.bold13, 'Ðàáîòàþò ' .. cardsOn .. ' èç ' .. cardsTotal, tx1 + 70, 448.5,
+        drawText(Font.bold13, 'Работают ' .. cardsOn .. ' из ' .. cardsTotal, tx1 + 70, 448.5,
             rgba(allOn and 0x2EF0C4 or 0xFFA53D))
-        local line = allOn and 'âñå âêëþ÷åíû' or ('ñòîÿò: ¹' .. table.concat(stopped, ', ¹'))
-        if textWidth(Font.medium11, line) > 106 then line = 'ñòîÿò: ' .. #stopped .. ' øò.' end
+        local line = allOn and 'все включены' or ('стоят: №' .. table.concat(stopped, ', №'))
+        if textWidth(Font.medium11, line) > 106 then line = 'стоят: ' .. #stopped .. ' шт.' end
         drawText(Font.medium11, line, tx1 + 70, 466, rgba(allOn and Palette.muted or 0xE0A060))
     else
-        drawText(Font.medium125, 'Ðàáîòà', tx1 + 70, 448.5, rgba(Palette.text))
-        drawText(Font.medium125, 'âèäåîêàðò', tx1 + 70, 466, rgba(Palette.text))
+        drawText(Font.medium125, 'Работа', tx1 + 70, 448.5, rgba(Palette.text))
+        drawText(Font.medium125, 'видеокарт', tx1 + 70, 466, rgba(Palette.text))
     end
 
     if drawBigButton('##cardsOn', tx1 + 180, y + 11, 142, 42, 0x04775D, 0x033848, 0.62, 0.36, 0x2A8C79, 0x10C090) then
         Actions.switchCards(true)
     end
-    drawText(Font.bold13, 'ÂÊËÞ×ÈÒÜ', tx1 + 180 + 71, y + 11 + 26, rgba(0xEAFFF7), 'c')
+    drawText(Font.bold13, 'ВКЛЮЧИТЬ', tx1 + 180 + 71, y + 11 + 26, rgba(0xEAFFF7), 'c')
 
     if drawBigButton('##cardsOff', tx1 + 332, y + 11, 142, 42, 0x8A2A30, 0x45141B, 0.62, 0.36, 0xB5525A, 0xF0554B) then
         Actions.switchCards(false)
     end
-    drawText(Font.bold13, 'ÎÒÊËÞ×ÈÒÜ', tx1 + 332 + 71, y + 11 + 26, rgba(0xFFECEC), 'c')
+    drawText(Font.bold13, 'ОТКЛЮЧИТЬ', tx1 + 332 + 71, y + 11 + 26, rgba(0xFFECEC), 'c')
 
     local tx2, w2 = 675, 273
     fillRoundRect(tx2, y, w2, h, rgba(Palette.tile), 10)
@@ -2198,11 +2213,11 @@ local function drawQuick()
     glowCircle(tx2 + 33, y + 32.5, 22.5, Palette.gold, 0.10, 6)
     fillCircle(tx2 + 33, y + 32.5, 22.5, rgba(0x2A2316))
     drawIcon('bolt', 24, tx2 + 33, y + 32.5, rgba(0xF7A93A))
-    drawText(Font.medium125, 'Àâòî', tx2 + 70, 448.5, rgba(Palette.text))
+    drawText(Font.medium125, 'Авто', tx2 + 70, 448.5, rgba(Palette.text))
     local autoHover = isMouseOver(tx2, y, w2 - 70, h)
-    drawInfoBadge(tx2 + 70 + textWidth(Font.medium125, 'Àâòî') + 14, 444, autoHover)
+    drawInfoBadge(tx2 + 70 + textWidth(Font.medium125, 'Авто') + 14, 444, autoHover)
     if autoHover then currentHint = { HINTS.auto, tx2 + w2 - 380, y - 4, true } end
-    drawText(Font.medium125, 'ðåæèì', tx2 + 70, 466, rgba(Palette.text))
+    drawText(Font.medium125, 'режим', tx2 + 70, 466, rgba(Palette.text))
     cfg.autoMode = drawToggle('##auto', tx2 + w2 - 40 - 22, 442, cfg.autoMode)
 
     drawFooter()
@@ -2219,44 +2234,44 @@ end
 local function drawSettings()
     drawCard(159, 96, 365, 262)
     drawIcon('gear', 21, 187.5, 123.5, rgba(0x22E3B0))
-    drawCardHeader(159, 96, 365, 'ÍÀÑÒÐÎÉÊÈ', 215)
+    drawCardHeader(159, 96, 365, 'НАСТРОЙКИ', 215)
 
     local y1, bx = SETTINGS_ROWS[1], 341
-    drawRowLabel(176, 1, 'Êóðñ áèòêà', 'ïðè çàïóñêå è ïî êíîïêå')
+    drawRowLabel(176, 1, 'Курс битка', 'при запуске и по кнопке')
     fillRoundRect(bx, y1, 116, 40, rgba(0x0A0E18), 8)
     strokeRoundRect(bx, y1, 116, 40, rgba(0x1D2431), 8)
-    local rateStr = cfg.rate > 0 and (fmtNum(cfg.rate) .. ' ðóá') or 'çàãðóçêà...'
+    local rateStr = cfg.rate > 0 and (fmtNum(cfg.rate) .. ' руб') or 'загрузка...'
     drawText(Font.semi13, rateStr, bx + 58, y1 + 24.85, rgba(Palette.white), 'c')
     if drawSmallButton('##rateRefresh', bx + 124, y1, 44, 40, true, 'refresh') then updateRate(true) end
 
     drawHLine(176, 509, SETTINGS_ROWS[2] - 38.5, rgba(Palette.divider))
 
-    drawRowLabel(176, 2, 'Îáíîâëåíî', 'ïîñëåäíèé ðàç')
-    local upd = rateState.time > 0 and os.date('%H:%M', rateState.time) or 'åù¸ íåò'
+    drawRowLabel(176, 2, 'Обновлено', 'последний раз')
+    local upd = rateState.time > 0 and os.date('%H:%M', rateState.time) or 'ещё нет'
     drawText(Font.semi13, upd, 509, SETTINGS_ROWS[2] + 25, rgba(Palette.white), 'r')
 
     drawCard(539, 96, 422, 262)
     drawIcon('snowflake', 28, 570.5, 123.5, rgba(Palette.ice))
-    drawCardHeader(539, 96, 422, 'ÎÏÖÈÈ', 599)
+    drawCardHeader(539, 96, 422, 'ОПЦИИ', 599)
 
-    drawRowLabel(556, 1, 'Ïåðåçàãðóçêà', 'ïåðåçàãðóçèòü ñêðèïò')
+    drawRowLabel(556, 1, 'Перезагрузка', 'перезагрузить скрипт')
     if drawBigButton('##reload', 835, SETTINGS_ROWS[1], 110, 40, 0x04775D, 0x033848, 0.62, 0.36, 0x2A8C79, 0x10C090) then
         cfg.isReloaded = true
         saveConfig()
         thisScript():reload()
     end
-    drawText(Font.bold13, 'ÑÁÐÎÑ', 890, SETTINGS_ROWS[1] + 24.7, rgba(0xEAFFF7), 'c')
+    drawText(Font.bold13, 'СБРОС', 890, SETTINGS_ROWS[1] + 24.7, rgba(0xEAFFF7), 'c')
 
     drawHLine(556, 945, SETTINGS_ROWS[2] - 38.5, rgba(Palette.divider))
 
-    drawRowLabel(556, 2, 'Ñêðûòèå äèàëîãà', 'ïðÿòàòü îêíî äèàëîãà ñåðâåðà')
+    drawRowLabel(556, 2, 'Скрытие диалога', 'прятать окно диалога сервера')
     cfg.hideDialog = drawToggle('##hideDialog', 905, SETTINGS_ROWS[2] + 8.5, cfg.hideDialog)
 
     drawCard(159, 372, 802.5, 128)
     drawIcon('chart', 21, 187.5, 399, rgba(0x22E3B0))
-    drawCardHeader(159, 372, 802.5, 'ÀÍÀËÈÒÈÊÀ', 215)
-    drawText(Font.medium14, 'Àêñåññóàð RTX 4090', 176, 452, rgba(Palette.white))
-    drawText(Font.regular12, '+25% ê ñêîðîñòè äîáû÷è â ðàñ÷¸òàõ è ïðîãíîçàõ', 176, 470, rgba(Palette.muted))
+    drawCardHeader(159, 372, 802.5, 'АНАЛИТИКА', 215)
+    drawText(Font.medium14, 'Аксессуар RTX 4090', 176, 452, rgba(Palette.white))
+    drawText(Font.regular12, '+25% к скорости добычи в расчётах и прогнозах', 176, 470, rgba(Palette.muted))
     cfg.rtx4090 = drawToggle('##rtx4090', 905, 442, cfg.rtx4090)
     drawFooter()
 end
@@ -2280,30 +2295,30 @@ local function drawAnalytics()
     local x1 = 159
     local rate = cfg.rate
 
-    drawStatTile(x1, w, 'Îáùèé Áàëàíñ', a.real and (fmtBtc(a.balance) .. ' BTC') or '',
-        a.real and rate > 0 and ('\226\137\136 ' .. fmtNum(a.balance * rate) .. u8(' ðóá')) or '', 'coins', 0xFFB020)
-    drawStatTile(x1 + (w + gapX), w, 'Ñêîðîñòü Ôåðìû', a.real and (fmtBtc(a.speed) .. ' BTC/÷') or '',
-        a.real and ('ðàáîòàåò êàðò: ' .. a.working .. '/' .. #a.list) or '', 'bolt', 0x2EC8FF)
-    drawStatTile(x1 + (w + gapX) * 2, w, 'Äîõîä çà 24÷', a.real and (fmtBtc(a.daily) .. ' BTC') or '',
-        a.real and rate > 0 and ('\226\137\136 ' .. fmtNum(a.daily * rate) .. u8(' ðóá')) or '', 'calendar', 0x3DDBB0)
+    drawStatTile(x1, w, 'Общий Баланс', a.real and (fmtBtc(a.balance) .. ' BTC') or '—',
+        a.real and rate > 0 and ('\226\137\136 ' .. fmtNum(a.balance * rate) .. u8(' руб')) or '', 'coins', 0xFFB020)
+    drawStatTile(x1 + (w + gapX), w, 'Скорость Фермы', a.real and (fmtBtc(a.speed) .. ' BTC/ч') or '—',
+        a.real and ('работает карт: ' .. a.working .. '/' .. #a.list) or '', 'bolt', 0x2EC8FF)
+    drawStatTile(x1 + (w + gapX) * 2, w, 'Доход за 24ч', a.real and (fmtBtc(a.daily) .. ' BTC') or '—',
+        a.real and rate > 0 and ('\226\137\136 ' .. fmtNum(a.daily * rate) .. u8(' руб')) or '', 'calendar', 0x3DDBB0)
 
-    local fullText, fullSub, fullHex = '', '', 0xF7A93A
+    local fullText, fullSub, fullHex = '—', '', 0xF7A93A
     if a.real then
         if a.nextDays == nil then
-            fullText, fullSub, fullHex = 'Íå ðàáîòàåò', '', 0x6B7488
+            fullText, fullSub, fullHex = 'Не работает', '', 0x6B7488
         elseif a.nextDays <= 0 then
-            fullText, fullSub, fullHex = 'Çàïîëíåíî!', a.nextShelf and ('êàðòà ¹' .. a.nextShelf) or '', 0xF0554B
+            fullText, fullSub, fullHex = 'Заполнено!', a.nextShelf and ('карта №' .. a.nextShelf) or '', 0xF0554B
         else
             fullText = a.nextDays .. ' PayDay'
-            fullSub = a.nextShelf and ('êàðòà ¹' .. a.nextShelf) or ''
+            fullSub = a.nextShelf and ('карта №' .. a.nextShelf) or ''
             fullHex = a.nextDays <= 2 and 0xFF8A3D or 0x3DDBB0
         end
     end
-    drawStatTile(x1 + (w + gapX) * 3, w, 'Ñëåä. Çàïîëíåíèå', fullText, fullSub, 'hourglass', fullHex)
+    drawStatTile(x1 + (w + gapX) * 3, w, 'След. Заполнение', fullText, fullSub, 'hourglass', fullHex)
 
     drawCard(159, 198, 802.5, 302)
     drawIcon('chart', 21, 187.5, 225, rgba(0x22E3B0))
-    drawCardHeader(159, 198, 802.5, 'Êàðòû è Ïðîãíîç', 215)
+    drawCardHeader(159, 198, 802.5, 'Карты и Прогноз', 215)
     if cfg.rtx4090 then
         fillRoundRect(853, 212, 92, 24, rgba(0x0A2A25), 7)
         strokeRoundRect(853, 212, 92, 24, rgba(Palette.green, 0.28), 7)
@@ -2311,7 +2326,7 @@ local function drawAnalytics()
     end
 
     if not a.real then
-        drawText(Font.medium14, 'Îòêðîéòå âèäåîêàðòû â ïîäâàëå ìàéíèíãà  çäåñü ïîÿâÿòñÿ ðàñ÷¸òû', 560, 360, rgba(Palette.dim), 'c')
+        drawText(Font.medium14, 'Откройте видеокарты в подвале майнинга — здесь появятся расчёты', 560, 360, rgba(Palette.dim), 'c')
         drawFooter()
         return
     end
@@ -2333,11 +2348,11 @@ local function drawAnalytics()
 
     for c = 1, #colX do
         local x0 = colX[c]
-        drawText(fHead, '¹', x0, top - 9, rgba(Palette.dim))
-        drawText(fHead, 'Óðîâåíü', x0 + L.lvl, top - 9, rgba(Palette.dim))
-        drawText(fHead, 'Çàïîëíåííîñòü', x0 + L.bar, top - 9, rgba(Palette.dim))
+        drawText(fHead, '№', x0, top - 9, rgba(Palette.dim))
+        drawText(fHead, 'Уровень', x0 + L.lvl, top - 9, rgba(Palette.dim))
+        drawText(fHead, 'Заполненность', x0 + L.bar, top - 9, rgba(Palette.dim))
         drawText(fHead, 'BTC', x0 + L.btc, top - 9, rgba(Palette.dim), 'r')
-        drawText(fHead, 'Äî ïîëíîãî', x0 + L.days, top - 9, rgba(Palette.dim), 'r')
+        drawText(fHead, 'До полного', x0 + L.days, top - 9, rgba(Palette.dim), 'r')
     end
 
     for i, item in ipairs(a.list) do
@@ -2351,7 +2366,7 @@ local function drawAnalytics()
 
         fillCircle(x0 + 4, cy, single and 4 or 3.5, rgba(item.on and 0x1EE8B4 or 0x4A5366))
         drawText(fNum, tostring(item.shelf), x0 + 16, base, rgba(Palette.text))
-        drawText(fLvl, item.level > 0 and ('Óð. ' .. item.level) or '', x0 + L.lvl, base, rgba(Palette.muted))
+        drawText(fLvl, item.level > 0 and ('Ур. ' .. item.level) or '—', x0 + L.lvl, base, rgba(Palette.muted))
 
         local frac = clamp(item.profit / CARD_CAPACITY, 0, 1)
         local hex = frac >= 0.9 and 0xF0554B or (frac >= 0.65 and 0xF7A93A or 0x2EE6B0)
@@ -2361,15 +2376,15 @@ local function drawAnalytics()
 
         drawText(fVal, fmtBtc(item.profit), x0 + L.btc, base, rgba(item.profit > 0 and Palette.white or Palette.dim), 'r')
 
-        local ftxt, fcol = '', 0x4A5366
+        local ftxt, fcol = '—', 0x4A5366
         if item.days then
-            if item.days <= 0 then ftxt, fcol = 'Ïîëíî', 0xF0554B
+            if item.days <= 0 then ftxt, fcol = 'Полно', 0xF0554B
             else ftxt, fcol = item.days .. ' PayDay', item.days <= 2 and 0xFF8A3D or 0x6FD6FF end
         end
         drawText(fVal, ftxt, x0 + L.days, base, rgba(fcol), 'r')
     end
     if #a.list > perCol * 2 then
-        drawText(Font.medium11, 'è åù¸ ' .. (#a.list - perCol * 2) .. ' êàðò', 560, 490, rgba(Palette.dim), 'c')
+        drawText(Font.medium11, 'и ещё ' .. (#a.list - perCol * 2) .. ' карт', 560, 490, rgba(Palette.dim), 'c')
     end
     drawFooter()
 end
@@ -2427,8 +2442,8 @@ local function drawWindow()
         state.window[0] = false
         state.manualOpen = false
         windowFade = 0
-        notify('Îøèáêà ìåíþ', tostring(err):sub(1, 90), 'err')
-        pcall(chat, '{FF5555}Îøèáêà ìåíþ: {FFFFFF}' .. tostring(err):sub(1, 160))
+        notify('Ошибка меню', tostring(err):sub(1, 90), 'err')
+        pcall(chat, '{FF5555}Ошибка меню: {FFFFFF}' .. tostring(err):sub(1, 160))
     end
 end
 
@@ -2538,7 +2553,7 @@ imgui.OnInitialize(function()
 
     local builder = imgui.ImFontGlyphRangesBuilder()
     builder:AddRanges(fonts:GetGlyphRangesDefault())
-    builder:AddText(toUtf8('ÀÁÂÃÄÅ¨ÆÇÈÉÊËÌÍÎÏÐÑÒÓÔÕÖ×ØÙÚÛÜÝÞßàáâãäå¸æçèéêëìíîïðñòóôõö÷øùúûüýþÿ¹') .. '\226\137\136')
+    builder:AddText(toUtf8('АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯабвгдеёжзийклмнопрстуфхцчшщъыьэюя—–•…№') .. '\226\137\136')
     glyphRanges = imgui.ImVector_ImWchar()
     builder:BuildRanges(glyphRanges)
     local ranges, latin = glyphRanges[0].Data, fonts:GetGlyphRangesDefault()
@@ -2690,7 +2705,7 @@ end
 function main()
     while not isSampAvailable() do wait(100) end
 
-    chat('çàãðóæåí (mobile)  {c0c0c0}/mt{FFFFFF} - îòêðûòü íàñòðîéêè, â ïîäâàëå ìàéíèíãà ìåíþ îòêðîåòñÿ ñàìî')
+    chat('загружен (mobile)  {c0c0c0}/mt{FFFFFF} - открыть настройки, в подвале майнинга меню откроется само')
 
     sampRegisterChatCommand('mt', function()
         if state.window[0] then
@@ -2701,11 +2716,11 @@ function main()
         state.window[0] = true
         if not isListOpen() then
             setCursor(true)
-            notify('Òîëüêî â ïîäâàëå ìàéíèíãà', { 'Îñíîâíîé ôóíêöèîíàë ðàáîòàåò', 'òîëüêî â ïîäâàëå ìàéíèíãà.' }, 'warn')
+            notify('Только в подвале майнинга', { 'Основной функционал работает', 'только в подвале майнинга.' }, 'warn')
         end
     end)
 
-    updateRate(false, nil, true)
+    if not NO_AUTO_RATE then updateRate(false, nil, true) end
 
     if cfg.isReloaded then
         cfg.isReloaded = false
