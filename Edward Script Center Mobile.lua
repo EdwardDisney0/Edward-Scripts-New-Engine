@@ -1,6 +1,6 @@
 script_name("Edward Script Center Mobile")
 script_author("Edward")
-script_version("4.2")
+script_version("4.3")
 
 -- ДИАГНОСТИКА краша (true = отключить подозрительную часть). Ставь по одному и проверяй.
 EC_NO_TEXT_HACK = true   -- не ставить mmap-заглушку CalcTextSize
@@ -388,7 +388,7 @@ end
 encoding.default = 'CP1251'
 u8 = encoding.UTF8
 
-CURRENT_VERSION = "4.2"
+CURRENT_VERSION = "4.3"
 
 local GITHUB = {
     repo          = "EdwardDisney0/Edward-Scripts-New-Engine",
