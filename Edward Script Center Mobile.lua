@@ -1,10 +1,6 @@
 script_name("Edward Script Center Mobile")
 script_author("Edward")
-script_version("4.3")
-
--- ДИАГНОСТИКА краша (true = отключить подозрительную часть). Ставь по одному и проверяй.
-EC_NO_TEXT_HACK = true   -- не ставить mmap-заглушку CalcTextSize
-EC_NO_SNOW = true        -- не рисовать снег/текстуру
+script_version("4.2")
 
 require "lib.moonloader"
 local imgui = require("mimgui")
@@ -13,7 +9,7 @@ local ffi = require("ffi")
 local restoreTextMeasure=(function()
 local M={}
 function M.install(ffi,imgui)
-    if ffi.arch~='arm64' or EC_NO_TEXT_HACK then return function()end end
+    if ffi.arch~='arm64' then return function()end end
     local original=imgui.CalcTextSize
     local call,owner
     local ok=pcall(function()
@@ -388,7 +384,7 @@ end
 encoding.default = 'CP1251'
 u8 = encoding.UTF8
 
-CURRENT_VERSION = "4.3"
+CURRENT_VERSION = "4.2"
 
 local GITHUB = {
     repo          = "EdwardDisney0/Edward-Scripts-New-Engine",
@@ -4499,7 +4495,7 @@ end
 function S.frame()
     local cl = os.clock()
     if cl - (S.seasonT or -100) > 30 then S.seasonT = cl; pcall(S.seasonCheck) end
-    S.show = (settings.autumn or S.test) and S.on() and not EC_NO_SNOW
+    S.show = (settings.autumn or S.test) and S.on()
     if S.show then S.ensure() end
 end
 
@@ -5236,4 +5232,3 @@ function main()
         wait(0)
     end
 end
-
