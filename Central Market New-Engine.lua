@@ -1,5 +1,5 @@
 script_name("Central Market")
-script_version("1.8")
+script_version("1.9.2")
 script_author("By Edward")
 
 require 'lib.moonloader'
@@ -22,7 +22,6 @@ local getTplBuf, getTplDelayBuf, applyTplVars, stripColorTags,
       parseMobileCEF, finishInventoryScan, startInventoryScan, sendMobileCEFClick, sendMobileCEFClose, sendMobileCEFPacket,
       processSellingCoroutine, formatCash, toLowerRu, renderSourceCard,
       renderTargetCard, DrawAccentButton
-
 
 local menu_open = imgui.new.bool(false)
 local buy_config_modal_open = imgui.new.bool(false)
@@ -74,7 +73,6 @@ local QUALITY_TAGS = {
     "Винила", "Объект", "Одежда", "Телефон", "Урожай", "Чертёж",
     "Предмет", "Актер", "Ларец", "Рыба", "Семя", "Туша", "Шкура", "Ящик"
 }
-
 
 local filter_buf_sell = ffi.new('char[128]')
 local filter_buf_buy = ffi.new('char[128]')
@@ -162,7 +160,6 @@ local stock_items = {}
 local catalog_items = {}
 local name_lookup = {}
 
-
 function readJsonFromDisk(path)
     local f = io.open(path, "r")
     if f then
@@ -173,7 +170,6 @@ function readJsonFromDisk(path)
     end
     return {}
 end
-
 
 local sell_cfg = readJsonFromDisk(FILE_CFG_SELL)
 local buy_cfg = readJsonFromDisk(FILE_CFG_BUY)
@@ -219,8 +215,6 @@ end
 local b_show_float_button = imgui.new.bool(Prefs.show_float_button)
 local b_float_always_visible = imgui.new.bool(Prefs.float_btn_always_visible)
 local b_float_btn_move_mode = imgui.new.bool(false)
-local i_debug_subid = imgui.new.int(8)
-local b_debug_flag = imgui.new.bool(false)
 
 stock_items = readJsonFromDisk(FILE_INVENTORY)
 catalog_items = readJsonFromDisk(FILE_CATALOG)
@@ -234,7 +228,6 @@ end
 function events.onShowDialog(id, style, title, b1, b2, text)
     local clean_title = stripColorTags(title)
     local clean_text = stripColorTags(text)
-
 
     if id == 8 and (clean_title:find("Название лавки") or clean_title:find("Название")) then
         if Prefs.auto_name and Prefs.shop_name ~= "" then
@@ -356,123 +349,10 @@ function events.onShowDialog(id, style, title, b1, b2, text)
         end
     end
 
-    if RunState.buying.active then
-        if RunState.buying.stage == 'waiting_dialog' and (title:find("Управление лавкой") or title:find("Лавка") or id == 9) then
-            RunState.buying.current_item = (RunState.buying.config or buy_cfg)[RunState.buying.current_idx]
-            RunState.buying.stage = 'waiting_search_menu'
-            sendDialogReplyDelayed(id, 1, 1, "")
-            return false
-        end
+    return CM.tradeDialogEvent(id,style,title,b1,b2,text)
 
-        if RunState.buying.stage == 'waiting_search_menu' and (id == 10 or id == 801 or title:find("Скупка:")) then
-            RunState.buying.stage = 'waiting_search_input'
-            sendDialogReplyDelayed(id, 1, 0, "")
-            return false
-        end
-
-        if RunState.buying.stage == 'waiting_search_input' and (id == 909 or text:find("название") or text:find("индекс")) then
-            RunState.buying.stage = 'waiting_amount_price'
-            local item_id = RunState.buying.current_item.model_id or RunState.buying.current_item.index
-            if not item_id then
-                for _, db_item in ipairs(catalog_items) do
-                    if db_item.name == RunState.buying.current_item.name then
-                        item_id = db_item.index
-                        break
-                    end
-                end
-            end
-            sendDialogReplyDelayed(id, 1, 0, tostring(item_id or RunState.buying.current_item.name))
-            return false
-        end
-
-        if RunState.buying.stage == 'waiting_amount_price' and (id == 11 or text:find("через запятую") or text:find("количество") or text:find("цену") or text:find("штук") or text:find("цвет")) then
-            local input_str = ""
-            local text_lower = text:lower()
-
-            if text_lower:find("цвет аксессуара") or text_lower:find("и цвет") then
-                local color_id = math.max(0, math.floor(RunState.buying.current_item.color_id or RunState.buying.current_item.amount or 0))
-                input_str = string.format("%d,%d", math.floor(RunState.buying.current_item.price), color_id)
-            elseif text_lower:find("количество") or text_lower:find("штук") then
-                local amount = math.max(1, math.floor(RunState.buying.current_item.amount or 1))
-                input_str = string.format("%d,%d", amount, math.floor(RunState.buying.current_item.price))
-            else
-                input_str = string.format("%d,%d", math.floor(RunState.buying.current_item.amount or 1), math.floor(RunState.buying.current_item.price))
-            end
-            
-            sendDialogReplyDelayed(id, 1, 0, input_str)
-
-            RunState.buying.current_idx = RunState.buying.current_idx + 1
-            if RunState.buying.current_idx > RunState.buying.total then
-                RunState.buying.stage = 'closing'
-            else
-                RunState.buying.current_item = (RunState.buying.config or buy_cfg)[RunState.buying.current_idx]
-                RunState.buying.stage = 'waiting_search_menu'
-            end
-            return false
-        end
-
-        if RunState.buying.stage == 'closing' then
-            sampSendDialogResponse(id, 0, 0, "")
-            if title:find("Управление лавкой") or title:find("Лавка") or id == 9 then
-                RunState.buying.active = false
-                menu_open[0] = true
-                sampAddChatMessage("{FF0000}| {FFFF00} Central Market {FFFFFF}Все товары выставлены на скупку!", -1)
-            end
-            return false
-        end
-    end
-
-    if RunState.selling.active then
-        if RunState.selling.stage == 'waiting_dialog' and (title:find("Управление лавкой") or title:find("Лавка") or id == 9) then
-            local target_idx = 0
-            local current = 0
-            for line in text:gmatch("[^\r\n]+") do
-                if stripColorTags(line):find("Выставить товар на продажу") then target_idx = current break end
-                current = current + 1
-            end
-            sampSendDialogResponse(id, 1, target_idx, "")
-            
-            RunState.selling.available_items = {}
-            RunState.selling.last_packet_time = 0
-            RunState.selling.stage = 'waiting_cef_data'
-            sampAddChatMessage("{FF0000}| {FFFF00} Central Market {FFFFFF}Сбор данных лавки...", -1)
-            return false
-        end
-        
-        if RunState.selling.stage == 'waiting_input' and (id == 240 or text:find("цену") or text:find("через запятую") or text:find("количество")) then
-            local input_str = ""
-            local text_lower = text:lower()
-            
-            if text_lower:find("через запятую") or text_lower:find("введите количество") or text_lower:find("укажите количество") then
-                local sell_amount = RunState.selling.current_item.use_max and RunState.selling.current_item.max_amount or RunState.selling.current_item.amount
-                if RunState.selling.current_item.use_max then
-                    local clean_dialog_text = stripColorTags(text)
-                    local max_qty = clean_dialog_text:match("[Вв]ыставить%s*(%d+)%s*шт")
-                    if not max_qty then max_qty = clean_dialog_text:match("(%d+)%s*шт%.?%s*$") end
-                    if max_qty then sell_amount = tonumber(max_qty) end
-                end
-                input_str = string.format("%d,%d", sell_amount, RunState.selling.current_item.price)
-            else
-                input_str = tostring(RunState.selling.current_item.price)
-            end
-            
-            sampSendDialogResponse(id, 1, 0, input_str)
-            RunState.selling.stage = 'next_item'
-            return false
-        end
-        
-        if RunState.selling.stage == 'closing' then
-            sampSendDialogResponse(id, 0, 0, "")
-            if title:find("Управление лавкой") or title:find("Лавка") or id == 9 then
-                RunState.selling.active = false
-                menu_open[0] = true
-            end
-            return false
-        end
-    end
 end
 
--- ================== ПАКЕТЫ CEF (как в Auto Upgrade Cards) ==================
 local PK = {
     CEF = 220, SEND_TYPE = 63, GET_TYPE = 17, IFACE = 60, MAX_LEN = 32767,
     skipTry = { 2, 4, 3, 1, 5, 6 }, skip = nil,
@@ -495,7 +375,6 @@ do
         return t
     end
 
-    -- формат отправки, выученный раньше
     if type(Prefs.fmt_head) == "string" and Prefs.fmt_head ~= "" then
         local head = fromHex(Prefs.fmt_head)
         local pos = math.floor(tonumber(Prefs.fmt_cmd) or 0)
@@ -519,7 +398,6 @@ do
         writeJsonToDisk(FILE_SETTINGS, Prefs)
     end
 
-    -- читает JSON из входящего пакета 220/84; смещение заголовка подбирается и запоминается
     local function readAt(bs, skip)
         raknetBitStreamResetReadPointer(bs)
         raknetBitStreamIgnoreBits(bs, 16)
@@ -573,7 +451,6 @@ do
         return raw
     end
 
-    -- распознаёт формат клика (220, 63, 60, ...json) по пакету, который отправил сам клиент
     local function learnFormat(raw)
         local n = #raw
         if n < 9 or raw[1] ~= PK.CEF or raw[2] ~= PK.SEND_TYPE then return false end
@@ -619,7 +496,6 @@ do
         return raw
     end
 
-    -- отправка готового битстрима (свои пакеты не попадают в хук отправки)
     function PK.send(bs)
         local send = raknetSendBitStreamEx or raknetSendBitStream
         PK.ownSend = true
@@ -728,7 +604,10 @@ function PK.hookReceive(id, bs)
     if text:find('hud.interactionButton.initializeTitle', 1, true)
        and text:find('"ALT"', 1, true) then
         lastSeenInteractPromptId = 'ALT'
-        if active and not RunState.inventory_scan.active then sendMarketInteract('ALT') end
+        if active and not RunState.inventory_scan.active then
+            local owner=RunState.selling.active and RunState.selling or RunState.buying.active and RunState.buying or RunState.buying_scan
+            if owner.active and owner.stage=='waiting_dialog'and not owner.interactSent then owner.interactSent=true;sendMarketInteract('ALT')end
+        end
     end
 
     if not text:find('event.inventory.playerInventory', 1, true) then return end
@@ -738,6 +617,7 @@ function PK.hookReceive(id, bs)
     if not decoded or type(data) ~= 'table' then return end
     for _, entry in ipairs(data) do
         local inventory = entry.data
+        if type(inventory)=='table'then CM.tradeInventory(inventory)end
         CM.captureShop(inventory,entry.action)
         if type(inventory) == 'table' and tonumber(inventory.type) == 1
            and type(inventory.items) == 'table' then
@@ -745,7 +625,7 @@ function PK.hookReceive(id, bs)
         end
     end
 end
--- регистрация хуков: RakLua, а если его нет - addEventHandler
+
 do
     local function reg(event, fn)
         local ok,result = pcall(function()
@@ -762,7 +642,6 @@ do
     PK.mode = (m1 or "none") .. "/" .. (m2 or "none")
 end
 
-
 local CYRILLIC_LOWER_MAP = {}
 for i = 0, 255 do
     local char = string.char(i)
@@ -775,7 +654,6 @@ for i = 0, 255 do
     end
 end
 
-
 CM = { meta = {}, entries = {}, textures = {}, requested = {}, queue = {}, ready = {}, tick = 0, scale = 1, started = false, selectedColor = nil, colors = {}, indexReady = false }
 function CM.k(v) return v * CM.scale end
 function CM.rgba(r,g,b,a) return imgui.ImVec4(r/255,g/255,b/255,a or 1) end
@@ -787,10 +665,22 @@ function CM.paths(name)
     return p
 end
 function CM.accessory(item)
-    if item.accessory==true then return true end
-    local m=CM.meta[tonumber(item.model_id or item.index)]
-    return m and m.accessory or (not m and (item.name or ''):find('Аксессуар',1,true)~=nil)
+    local id=tonumber(item.model_id or item.index or item.item)
+    if type(catalog_items)=='table'then
+        if CM.catalogKindsSource~=catalog_items then
+            CM.catalogKinds={};CM.catalogKindsSource=catalog_items
+            for _,entry in ipairs(catalog_items)do
+                local key=tonumber(entry.index or entry.model_id)
+                if key and type(entry.accessory)=='boolean'then CM.catalogKinds[key]=entry.accessory end
+            end
+        end
+        if id and CM.catalogKinds[id]~=nil then return CM.catalogKinds[id]end
+    end
+    if type(item.accessory)=='boolean'then return item.accessory end
+    local m=id and CM.meta[id]
+    return m and m.accessory==true or false
 end
+
 function CM.color(item)
     if item.color_id~=nil then return math.max(0,math.floor(tonumber(item.color_id) or 0)) end
     return math.max(0,math.floor(tonumber(item.amount) or 0))
@@ -970,6 +860,7 @@ function CM.scroll(key)
 end
 function CM.start(isSell)
     if CM.copy.stage=='choose'or CM.copy.stage=='name'then return end
+    if RunState.buying.active or RunState.selling.active or RunState.inventory_scan.active or RunState.buying_scan.active then return end
     local target,error=CM.activeConfig(isSell)
     if not target or #target==0 then sampAddChatMessage('{FF0000}| {FFFF00}Central Market {FFFFFF}'..(error or'Нет незаблокированных товаров для запуска.'),-1);return end
     CM.copy.armed=false;CM.copy.stage='idle'
@@ -980,8 +871,8 @@ function CM.start(isSell)
         local ok,why=CM.prepareHide(state)
         if not ok then CM.fail(state,why);return end
         if not state.active then return end
-        watchShopProximity(function()return isSell and RunState.selling or RunState.buying end)
-        if lastSeenInteractPromptId then sendMarketInteract(lastSeenInteractPromptId)end
+        watchShopProximity(function()return isSell and RunState.selling or RunState.buying end,45000)
+        if lastSeenInteractPromptId then state.interactSent=true;sendMarketInteract(lastSeenInteractPromptId)end
     end)
 end
 
@@ -1026,7 +917,7 @@ function CM.add(item,target,path,isSell)
     local it={name=item.name,model_id=item.model_id or item.index,amount=item.amount or item.max_amount or 1,max_amount=item.amount or item.max_amount,price=isSell and Prefs.default_sell_price or Prefs.default_buy_price,use_max=isSell==true}
     if isSell then
         it.accessory=item.accessory;it.source_slot=item.slot;it.quality=item.quality;it.rating=item.rating;it.enchant=item.enchant
-    elseif CM.accessory(item)then it.color_id=0 end
+    else it.accessory=CM.accessory(item);if it.accessory then it.color_id=0 end end
     target[#target+1]=it;writeJsonToDisk(path,target)
 end
 function CM.groups(source,query,isSell,cache)
@@ -1071,9 +962,10 @@ function CM.watchdog()
             local now=CM.now()
             local sig=tostring(st.stage)..':'..tostring(st.current_page)..':'..tostring(st.current_idx)..':'..tostring(st.last_packet_time or 0)..':'..tostring(st.progress or 0)
             if sig~=st.watchSig then st.watchSig=sig;st.watchAt=now end
-            if now-(st.watchAt or now)>18 then
+            local limit=(st==RunState.selling or st==RunState.buying)and 45 or 18
+            if now-(st.watchAt or now)>limit then
                 if st.stage=='closing' then st.active=false;menu_open[0]=true
-                else CM.fail(st,label..': нет ответа более 18 секунд. Этап: '..tostring(st.stage)..(st.expectedSlots and(' ('..tostring(st.seenCount or 0)..'/'..st.expectedSlots..' слотов)')or'')..'. Повторите действие.') end
+                else CM.fail(st,label..': нет ответа более '..limit..' секунд. Этап: '..tostring(st.stage)..(st.expectedSlots and(' ('..tostring(st.seenCount or 0)..'/'..st.expectedSlots..' слотов)')or'')..'. Повторите действие.') end
             end
         else st.watchSig=nil end
     end
@@ -1139,8 +1031,6 @@ function CM.sameVariant(config,row)
     return true
 end
 
-
-
 CM.locks=readJsonFromDisk(ROOT_DIR..'cm_locks.json')
 if type(CM.locks.sell)~='table'then CM.locks.sell={}end
 if type(CM.locks.buy)~='table'then CM.locks.buy={}end
@@ -1184,7 +1074,7 @@ function CM.activeConfig(isSell)
             if it.needs_color then return nil,'Выберите цвет аксессуара '..tostring(it.name)end
             if not tonumber(it.price)or tonumber(it.price)<=0 then return nil,'Укажите цену для '..tostring(it.name)end
             if not(not isSell and CM.accessory(it))and(not tonumber(it.amount)or tonumber(it.amount)<1)then return nil,'Укажите количество для '..tostring(it.name)end
-            active[#active+1]=it
+            local copy={};for k,v in pairs(it)do copy[k]=v end;active[#active+1]=copy
         end
     end
     return active
@@ -1243,7 +1133,6 @@ function CM.drawSource(row,j,isSell,target,path,chosen,drag,stride)
     imgui.SetCursorScreenPos(imgui.ImVec2(p.x,p.y+stride));imgui.Dummy(imgui.ImVec2(1,0))
 end
 
-
 CM.hideJS=[==[(function(){
 var id=__HIDE__,state=window.__edwardCMHidden;
 if(state)state.dispose(false);
@@ -1298,7 +1187,6 @@ function CM.stepHide()
         if not ok then st.owner.active=false;CM.releaseHide(true)end
     end
 end
-
 
 CM.sellProfiles=readJsonFromDisk(ROOT_DIR..'cm_sell_profiles.json')
 CM.copy={armed=false,stage='idle',name=ffi.new('char[128]')}
@@ -1751,8 +1639,6 @@ function M.new()
 
             receiver=checked(env.NewGlobalRef(view),'Controller reference');method=found
 
-
-
         end)
 
         for i=#refs,1,-1 do pcall(env.DeleteLocalRef,refs[i])end
@@ -1787,11 +1673,7 @@ function M.new()
 
             if not called then error(problem)end
 
-
-
         end)
-
-
 
         return ok,why
 
@@ -1959,6 +1841,178 @@ function CM.beginDOM()
     local sent,error=CM.bridge.execute(code)
     if not sent then CM.dom=nil;return false,'Не удалось запустить чтение CEF: '..tostring(error)end
     return true
+end
+
+CM.tradeTimeout=45
+function CM.tradeText(text)
+    return toLowerRu(stripColorTags(text or ''))
+end
+function CM.withoutItemName(text,item)
+    local name=item and CM.tradeText(item.name)
+    if not name or name==''then return text end
+    local out={};local pos=1
+    while true do
+        local a,b=text:find(name,pos,true)
+        if not a then out[#out+1]=text:sub(pos);break end
+        out[#out+1]=text:sub(pos,a-1);out[#out+1]=' ';pos=b+1
+    end
+    return table.concat(out)
+end
+function CM.tradeFields(item,text)
+    local t=CM.withoutItemName(CM.tradeText(text),item)
+    local a=t:find('введите',1,true);local b=t:find('укажите',1,true)
+    local start=a and b and math.min(a,b)or a or b
+    if start then t=t:sub(start)end
+    local example=t:find('пример:',1,true)
+    if example then t=t:sub(1,example-1)end
+    local fields={}
+    local words={['количество']='quantity',['количества']='quantity',['количестве']='quantity',['количеством']='quantity',['число']='quantity',['сколько']='quantity',
+        ['цена']='cost',['цену']='cost',['цене']='cost',['ценой']='cost',['цены']='cost',['стоимость']='cost',['стоимости']='cost',
+        ['цвет']='color',['цвета']='color',['цвету']='color',['цветом']='color'}
+    for pos,word in t:gmatch('()([%a\192-\255]+)')do
+        local field=words[word]
+        if field and not fields[field]then fields[field]=pos end
+    end
+    return fields
+end
+function CM.tradeError(text)
+    local t=CM.tradeText(text)
+    return t:find('некоррект',1,true) or t:find('неверн',1,true)
+        or t:find('недопустим',1,true) or t:find('нельзя',1,true)
+        or t:find('недостаточно',1,true) or t:find('ошибка',1,true)
+        or t:find('не можете',1,true) or t:find('не удалось',1,true)
+end
+function CM.tradePayload(kind,item,text)
+    local full=CM.tradeText(text)
+    local fields=CM.tradeFields(item,text)
+    local price=tonumber(item.price)
+    if not price or price~=price or price%1~=0 or price<1 or price>2000000000 then return nil,'Цена должна быть целым числом от 1 до 2 000 000 000.' end
+    local quantity,color,cost=fields.quantity,fields.color,fields.cost
+    if not cost then return nil,'Неизвестный формат окна: цена не запрашивается.' end
+    if color then
+        if kind~='buy' then return nil,'Неожиданное окно выбора цвета при продаже.' end
+        local c=tonumber(item.color_id)
+        if c==nil and CM.accessory(item)then c=tonumber(item.amount)or 0 end
+        c=c or 0
+        if c%1~=0 or c<0 or c>9 then return nil,'Цвет аксессуара должен быть от 0 до 9.' end
+        if quantity then return nil,'Неизвестный формат окна: одновременно запрошены количество и цвет.' end
+        return color<cost and string.format('%d,%d',c,price)or string.format('%d,%d',price,c)
+    end
+    if quantity then
+        local amount=tonumber(item.use_max and item.max_amount or item.amount)
+        if kind=='sell' and item.use_max then
+            local max=full:match('выставить%s*(%d+)%s*шт')or full:match('стаке:%s*(%d+)')
+            if max then amount=math.min(amount or tonumber(max),tonumber(max))end
+        end
+        if not amount or amount~=amount or amount%1~=0 or amount<1 then return nil,'Не получено корректное количество текущего предмета.' end
+        return quantity<cost and string.format('%d,%d',amount,price)or string.format('%d,%d',price,amount)
+    end
+    return string.format('%d',price)
+end
+function CM.tradeReply(st,id,button,index,input,nextStage)
+    if st.pendingReply then return end
+    local dialog=CM.tradeDialog
+    local item=st.current_item
+    st.pendingReply=true
+    local function send()
+        if not st.active or st.current_item~=item or CM.tradeDialog~=dialog then st.pendingReply=nil;return end
+        if st~=RunState.buying and st~=RunState.selling then st.pendingReply=nil;return end
+        st.pendingReply=nil;st.stage=nextStage;st.stageAt=CM.now();st.progress=(st.progress or 0)+1
+        if nextStage=='waiting_result'then st.submittedAt=CM.now()end
+
+        sampSendDialogResponse(id,button,index,input)
+    end
+    local delay=math.max(100,tonumber(Prefs.dialog_delay)or 0)
+    lua_thread.create(function()wait(delay);send()end)
+end
+function CM.tradeConfirmed(st)
+    if not st.active or st.stage~='waiting_result'then return end
+
+    st.completed=(st.completed or 0)+1;st.progress=(st.progress or 0)+1
+    if st==RunState.selling then st.stage='next_item';return end
+    st.current_idx=st.current_idx+1
+    if st.current_idx>st.total then st.stage='closing'
+    else st.current_item=st.config[st.current_idx];st.stage='waiting_search_menu'end
+end
+function CM.tradeDialogEvent(id,style,title,b1,b2,text)
+    local st=RunState.buying.active and RunState.buying or RunState.selling.active and RunState.selling
+    if not st then CM.tradeDialog=nil;return end
+    local sig=tostring(id)..':'..tostring(style)..':'..title..':'..text
+    if st.pendingReply and CM.tradeDialog and CM.tradeDialog.sig==sig then return false end
+
+    CM.tradeDialog={id=id,sig=sig}
+    if st.pendingReply then CM.fail(st,'Окно лавки изменилось до отправки ответа. Выставление остановлено.');return end
+    local t=CM.tradeText(text);local caption=CM.tradeText(title)
+    local management=(style==2 or style==4 or style==5)and(id==9 or caption:find('управление лавкой',1,true))
+    local search=(style==2 or style==4 or style==5)and(id==10 or id==801 or caption:find('скупка:',1,true))
+    local input=style==1 or style==3
+    if CM.tradeError(CM.withoutItemName(CM.tradeText(title..' '..text),st.current_item))and not management and not search then
+        CM.fail(st,'Сервер отклонил '..tostring(st.current_item and st.current_item.name or 'действие')..': '..stripColorTags(text));return
+    end
+    if st.stage=='waiting_result' then
+        if (st==RunState.buying and(search or management))or(st==RunState.selling and management)then
+            CM.tradeConfirmed(st)
+            if st==RunState.buying and management and st.stage~='closing'then st.stage='waiting_dialog'end
+        elseif input then CM.fail(st,'Сервер повторно запросил данные для '..tostring(st.current_item and st.current_item.name or 'товара')..'. Следующий предмет не отправлен.');return
+        else return end
+    end
+    if st.stage=='closing'then
+        if management then st.active=false;st.stage='done';menu_open[0]=true;sampAddChatMessage('{FF0000}| {FFFF00}Central Market {FFFFFF}Выставление завершено: '..tostring(st.completed or 0)..' товаров.',-1)end
+        if management or search then sampSendDialogResponse(id,0,0,'');return false end
+        return
+    end
+    if st.stage=='waiting_dialog'and management then
+        local wanted=st==RunState.buying and 'выставить товар на скупку'or'выставить товар на продажу'
+        local index=0;local found
+        for line in text:gmatch('[^\r\n]+')do if CM.tradeText(line):find(wanted,1,true)then found=index;break end;index=index+1 end
+        if not found then CM.fail(st,'Не найден пункт «'..wanted..'».');return end
+        if st==RunState.buying then
+            st.current_item=st.config[st.current_idx];CM.tradeReply(st,id,1,found,'','waiting_search_menu')
+        else
+            st.available_items={};st.last_packet_time=0;CM.tradeReply(st,id,1,found,'','waiting_cef_data')
+        end
+        return false
+    end
+    if st==RunState.buying then
+        if st.stage=='waiting_search_menu'and search then CM.tradeReply(st,id,1,0,'','waiting_search_input');return false end
+        if st.stage=='waiting_search_input'and input and(id==909 or t:find('название',1,true)or t:find('индекс',1,true))then
+            local it=st.current_item;local itemId=it.model_id or it.index
+            if not itemId then CM.fail(st,'Не найден ID товара '..tostring(it.name)..'. Обновите каталог.');return end
+            CM.tradeReply(st,id,1,0,tostring(itemId),'waiting_amount_price');return false
+        end
+        if st.stage=='waiting_amount_price'and input and(id==11 or t:find('цен',1,true))then
+            local payload,why=CM.tradePayload('buy',st.current_item,text)
+            if not payload then CM.fail(st,why);return end
+            CM.tradeReply(st,id,1,0,payload,'waiting_result');return false
+        end
+    elseif st.stage=='waiting_input'and input and(id==240 or t:find('цен',1,true))then
+        local payload,why=CM.tradePayload('sell',st.current_item,text)
+        if not payload then CM.fail(st,why);return end
+        CM.tradeReply(st,id,1,0,payload,'waiting_result');return false
+    end
+end
+function CM.tradeInventory(data)
+    local st=RunState.selling
+    if not st.active or st.stage~='waiting_result'or tonumber(data.type)~=1 or type(data.items)~='table'then return end
+    local before=st.clickedSlot
+    if not before then return end
+    for _,raw in pairs(data.items)do
+        if tonumber(raw.slot)==tonumber(before.slot)then
+            for _,key in ipairs{'item','amount','available','blackout','is_use','hold'}do
+                if raw[key]~=nil and before[key]~=nil and tostring(raw[key])~=tostring(before[key])then CM.tradeConfirmed(st);return end
+            end
+        end
+    end
+end
+function CM.tradeMessage(text)
+    local st=RunState.buying.active and RunState.buying or RunState.selling.active and RunState.selling
+    if not st then return end
+    local t=CM.tradeText(text)
+
+    if t:match('^%[%d+:%d+:%d+%]')or t:find('говорит:',1,true)then return end
+    if CM.tradeError(text)and(t:find('цен',1,true)or t:find('цвет',1,true)or t:find('предмет',1,true)or t:find('товар',1,true))then
+        CM.fail(st,'Сервер: '..stripColorTags(text))
+    end
 end
 
 imgui.OnInitialize(function()
@@ -2668,8 +2722,10 @@ function main()
                     if RunState.selling.last_packet_time > 0 and (now - RunState.selling.last_packet_time > 0.5) then
                         RunState.selling.stage = 'running'
                         wait_start = 0
-                        processSellingCoroutine()
-                    elseif now - wait_start > 10.0 then
+                        local running=RunState.selling
+                        local ok,why=pcall(processSellingCoroutine)
+                        if not ok then CM.fail(running,'Ошибка выставления: '..tostring(why))end
+                    elseif now - wait_start > 45.0 then
                         sampAddChatMessage("{FF0000}| {FFFF00} Central Market {FFFFFF}Ошибка: Данные лавки не поступили (таймаут).", -1)
                         RunState.selling.active = false
                         wait_start = 0
@@ -2877,6 +2933,7 @@ end
 
 function processSellingCoroutine()
     local selling=RunState.selling
+    local function isCurrentSale()return selling.active and RunState.selling==selling end
     sampAddChatMessage("{FF0000}| {FFFF00} Central Market {FFFFFF}Активных слотов в лавке: " .. #selling.available_items .. ". Ищем совпадения...", -1)
     wait(1000) 
     
@@ -2884,7 +2941,7 @@ function processSellingCoroutine()
     local usedSlots = {}
     
     for i, config_item in ipairs(selling.config or sell_cfg) do
-        if not selling.active then 
+        if not isCurrentSale() then 
             sampAddChatMessage("{FF0000}| {FFFF00} Central Market {FFFFFF}Выставление принудительно остановлено!", -1)
             break 
         end
@@ -2913,7 +2970,7 @@ function processSellingCoroutine()
         
         if #matched_slots > 0 then
             for _, match in ipairs(matched_slots) do
-                if not selling.active then break end
+                if not isCurrentSale() then break end
                 
                 selling.current_idx = i
                 local live={};for key,value in pairs(config_item)do live[key]=value end
@@ -2921,23 +2978,26 @@ function processSellingCoroutine()
                 live.max_amount=match.amount
                 selling.current_item = live
                 selling.stage = 'waiting_input'
+                selling.stageAt=CM.now()
                 
                 sampAddChatMessage(string.format("{FF0000}| {FFFF00} Central Market {FFFFFF}Выставляем: %s (Слот: %d)", display_name, match.slot), -1)
                 
                 usedSlots[match.slot]=true
+                selling.clickedSlot={slot=match.slot,item=match.model_id,amount=match.amount,available=match.available,blackout=match.blackout,is_use=match.is_use,hold=match.hold}
                 sendMobileCEFClick(match.slot, match.model_id, match.amount)
                 
                 local wait_time = 0
-                while selling.stage == 'waiting_input' and selling.active do
+                while isCurrentSale() and (selling.stage=='waiting_input'or selling.stage=='waiting_result')do
                     wait(100)
                     wait_time = wait_time + 100
-                    if wait_time > 9000 then 
+                    if CM.now()-(selling.stageAt or 0)>CM.tradeTimeout then 
                         sampAddChatMessage("{FF0000}| {FFFF00} Central Market {FFFFFF}Таймаут окна ввода цены для: " .. display_name, -1)
-                        CM.fail(selling, 'Продажа: не открылось окно цены для '..display_name..'. Проверьте слот и повторите действие.')
+                        CM.fail(selling, 'Продажа: сервер не ответил за 45 секунд. Товар: '..display_name..', этап: '..tostring(selling.stage)..'. Следующий товар не отправлен.')
                         return
                     end
                 end
                 
+                if not isCurrentSale()then return end
                 if selling.stage == 'next_item' then
                     items_exhibited = items_exhibited + 1
                     wait(Prefs.cef_delay or 1200)
@@ -2948,16 +3008,17 @@ function processSellingCoroutine()
         end
     end
     
-    if selling.active then
+    if isCurrentSale() then
         selling.stage = 'closing'
         sampAddChatMessage("{FF0000}| {FFFF00} Central Market {FFFFFF}Закрытие меню лавки...", -1)
         
         sendMobileCEFClose()
         local wait_close = 0
-        while selling.active and wait_close < 3000 do
+        while isCurrentSale() and wait_close < 3000 do
             wait(100)
             wait_close = wait_close + 100
         end
+        if isCurrentSale()then selling.active=false;selling.stage='done';menu_open[0]=true end
     end
 end
 
@@ -3275,7 +3336,6 @@ function getTplBuf(idx, text)
     return tpl_bufs[idx]
 end
 
-
 function onScriptTerminate(script, quit)
     if script ~= thisScript() then return end
     CM.flushHistory(true)
@@ -3289,9 +3349,11 @@ end
 
 function events.onServerMessage(color,text)
     CM.recordTrade(text)
+    CM.tradeMessage(text)
 end
 
 function events.onInitGame()
+    RunState.buying.active=false;RunState.selling.active=false;CM.tradeDialog=nil
     CM.releaseHide(false)
     CM.copy.armed=false;CM.copy.stage='idle'
     CM.stopDOM()
