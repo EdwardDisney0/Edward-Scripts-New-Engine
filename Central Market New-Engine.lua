@@ -1,11 +1,12 @@
 script_name("Central Market")
-script_version("1.1")
+script_version("1.7")
 script_author("By Edward")
 
 require 'lib.moonloader'
 local ffi = require 'ffi'
 local lfs = require 'lfs'
 local androidEnvUtil = require('android.jnienv-util')
+local CM
 local cjson = require 'cjson'
 local encoding = require 'encoding'
 encoding.default = 'CP1251'
@@ -30,12 +31,12 @@ local last_ui_scale = 1.0
 
 function animateMenuFade(target_open)
     local start_alpha = menu_alpha
-    local start_time = os.clock()
+    local start_time = CM.now()
     local duration = 0.22
     lua_thread.create(function()
         while true do
             wait(0)
-            local t = (os.clock() - start_time) / duration
+            local t = (CM.now() - start_time) / duration
             if t < 0 then t = 0 end
             if t > 1 then t = 1 end
             local target_alpha = target_open and 1.0 or 0.0
@@ -142,14 +143,14 @@ local FLOAT_BTN_W = 250.0
 local FLOAT_BTN_H = 70.0
 
 local Palette = {
-    bg_main          = imgui.ImVec4(0.03, 0.03, 0.03, 1.00),
-    bg_secondary     = imgui.ImVec4(0.12, 0.12, 0.12, 1.00),
-    bg_tertiary      = imgui.ImVec4(0.20, 0.20, 0.20, 1.00),
-    accent_primary   = imgui.ImVec4(0.00, 0.55, 1.00, 1.00),
-    accent_success   = imgui.ImVec4(0.00, 0.75, 0.00, 1.00),
+    bg_main          = imgui.ImVec4(0.045, 0.060, 0.080, 1.00),
+    bg_secondary     = imgui.ImVec4(0.090, 0.115, 0.145, 1.00),
+    bg_tertiary      = imgui.ImVec4(0.12, 0.15, 0.19, 1.00),
+    accent_primary   = imgui.ImVec4(0.00, 0.85, 0.75, 1.00),
+    accent_success   = imgui.ImVec4(0.00, 0.85, 0.75, 1.00),
     accent_danger    = imgui.ImVec4(0.90, 0.10, 0.10, 1.00),
     text_primary     = imgui.ImVec4(1.00, 1.00, 1.00, 1.00),
-    text_secondary   = imgui.ImVec4(0.55, 0.55, 0.55, 1.00),
+    text_secondary   = imgui.ImVec4(0.62, 0.68, 0.74, 1.00),
     border           = imgui.ImVec4(1.00, 1.00, 1.00, 0.10)
 }
 
@@ -357,7 +358,7 @@ function events.onShowDialog(id, style, title, b1, b2, text)
 
     if RunState.buying.active then
         if RunState.buying.stage == 'waiting_dialog' and (title:find("Управление лавкой") or title:find("Лавка") or id == 9) then
-            RunState.buying.current_item = buy_cfg[RunState.buying.current_idx]
+            RunState.buying.current_item = (RunState.buying.config or buy_cfg)[RunState.buying.current_idx]
             RunState.buying.stage = 'waiting_search_menu'
             sendDialogReplyDelayed(id, 1, 1, "")
             return false
@@ -389,7 +390,7 @@ function events.onShowDialog(id, style, title, b1, b2, text)
             local text_lower = text:lower()
 
             if text_lower:find("цвет аксессуара") or text_lower:find("и цвет") then
-                local color_id = math.max(0, math.floor(RunState.buying.current_item.amount or 0))
+                local color_id = math.max(0, math.floor(RunState.buying.current_item.color_id or RunState.buying.current_item.amount or 0))
                 input_str = string.format("%d,%d", math.floor(RunState.buying.current_item.price), color_id)
             elseif text_lower:find("количество") or text_lower:find("штук") then
                 local amount = math.max(1, math.floor(RunState.buying.current_item.amount or 1))
@@ -404,7 +405,7 @@ function events.onShowDialog(id, style, title, b1, b2, text)
             if RunState.buying.current_idx > RunState.buying.total then
                 RunState.buying.stage = 'closing'
             else
-                RunState.buying.current_item = buy_cfg[RunState.buying.current_idx]
+                RunState.buying.current_item = (RunState.buying.config or buy_cfg)[RunState.buying.current_idx]
                 RunState.buying.stage = 'waiting_search_menu'
             end
             return false
@@ -443,7 +444,7 @@ function events.onShowDialog(id, style, title, b1, b2, text)
             local text_lower = text:lower()
             
             if text_lower:find("через запятую") or text_lower:find("введите количество") or text_lower:find("укажите количество") then
-                local sell_amount = RunState.selling.current_item.amount
+                local sell_amount = RunState.selling.current_item.use_max and RunState.selling.current_item.max_amount or RunState.selling.current_item.amount
                 if RunState.selling.current_item.use_max then
                     local clean_dialog_text = stripColorTags(text)
                     local max_qty = clean_dialog_text:match("[Вв]ыставить%s*(%d+)%s*шт")
@@ -659,6 +660,13 @@ do
     end
     function PK.hookSend(id, bs)
         if id ~= PK.CEF or PK.ownSend then return end
+        local localText=CM.readClientMessage(bs)
+        if localText and localText:sub(1,16)=='__edward_cm_dom|'then
+            local ok,why=pcall(CM.domMessage,localText)
+            if not ok and CM.dom then CM.dom.error='Ошибка локального ответа CEF: '..tostring(why)end
+            return false
+        end
+        if localText and localText:sub(1,17)=='__edward_cm_hide|'then CM.hideMessage(localText);return false end
         local ok, raw = pcall(readRaw, bs)
         if not ok or not raw or #raw < 9 or raw[2] ~= PK.SEND_TYPE then return end
         local good, fmt = learnFormat(raw)
@@ -683,11 +691,11 @@ local lastInteractTime = 0
 local lastSeenInteractPromptId = nil
 
 function sendMarketInteract(promptId)
-    if promptId == lastInteractPromptId and (os.clock() - lastInteractTime) < 2 then
+    if promptId == lastInteractPromptId and (CM.now() - lastInteractTime) < 2 then
         return
     end
     lastInteractPromptId = promptId
-    lastInteractTime = os.clock()
+    lastInteractTime = CM.now()
 
     PK.sendCommand('mobileHud.interact|ALT')
 end
@@ -697,6 +705,11 @@ function PK.hookReceive(id, bs)
     local ok, text = pcall(PK.readString, bs)
     pcall(raknetBitStreamSetReadOffset, bs, saved_offset)
     if not ok or type(text) ~= "string" or text == "" then return end
+    if CM.hide and text:find('event.setActiveView',1,true)then
+        local view=text:match('%[%s*"([^"]+)"%s*%]')
+        if view and view~='Inventory'then CM.hide.owner.active=false;CM.stopDOM();CM.releaseHide(false);PK.invOpen=false end
+    end
+    if CM.filterHidden and CM.filterHidden(text)then return false end
 
     local active = RunState.inventory_scan.active or RunState.buying_scan.active
         or RunState.selling.active or RunState.buying.active
@@ -718,33 +731,34 @@ function PK.hookReceive(id, bs)
         if active and not RunState.inventory_scan.active then sendMarketInteract('ALT') end
     end
 
-    if not active or not text:find('event.inventory.playerInventory', 1, true) then return end
+    if not text:find('event.inventory.playerInventory', 1, true) then return end
     local json = text:match('`(.-)`')
     if not json then return end
     local decoded, data = pcall(cjson.decode, json)
     if not decoded or type(data) ~= 'table' then return end
     for _, entry in ipairs(data) do
         local inventory = entry.data
+        CM.captureShop(inventory,entry.action)
         if type(inventory) == 'table' and tonumber(inventory.type) == 1
            and type(inventory.items) == 'table' then
-            parseMobileCEF(52, cjson.encode(inventory))
+            parseMobileCEF(52, cjson.encode(inventory), entry.action)
         end
     end
 end
 -- регистрация хуков: RakLua, а если его нет - addEventHandler
 do
     local function reg(event, fn)
-        local ok = pcall(function()
+        local ok,result = pcall(function()
             local R = require("RakLua")
-            R.registerHandler(RakLuaEvents[event], fn)
+            return R.registerHandler(RakLuaEvents[event], fn)
         end)
-        if ok then return "RakLua" end
+        if ok and result~=false then return "RakLua" end
         local name = ({ OUTGOING_PACKET = "onSendPacket", INCOMING_PACKET = "onReceivePacket" })[event]
         if name and pcall(addEventHandler, name, fn) then return "addEventHandler" end
         return nil
     end
-    local m1 = reg("INCOMING_PACKET", function(id, bs) PK.count.recv = PK.count.recv + 1 pcall(PK.hookReceive, id, bs) end)
-    local m2 = reg("OUTGOING_PACKET", function(id, bs) PK.count.send = PK.count.send + 1 pcall(PK.hookSend, id, bs) end)
+    local m1 = reg("INCOMING_PACKET", function(id, bs) PK.count.recv = PK.count.recv + 1 local ok,result=pcall(PK.hookReceive,id,bs);if ok then return result end end)
+    local m2 = reg("OUTGOING_PACKET", function(id, bs) PK.count.send = PK.count.send + 1 local ok,result=pcall(PK.hookSend,id,bs);if ok then return result end end)
     PK.mode = (m1 or "none") .. "/" .. (m2 or "none")
 end
 
@@ -761,6 +775,1138 @@ for i = 0, 255 do
     end
 end
 
+
+CM = { meta = {}, entries = {}, textures = {}, requested = {}, queue = {}, ready = {}, tick = 0, scale = 1, started = false, selectedColor = nil, colors = {}, indexReady = false }
+function CM.k(v) return v * CM.scale end
+function CM.rgba(r,g,b,a) return imgui.ImVec4(r/255,g/255,b/255,a or 1) end
+function CM.u16(s,i) local a,b=s:byte(i,i+1); return a+b*256 end
+function CM.u32(s,i) local a,b,c,d=s:byte(i,i+3); return a+b*256+c*65536+d*16777216 end
+function CM.paths(name)
+    local p = {'/storage/emulated/0/Android/data/com.rodina21.game.edward/files/'..name, '/sdcard/Android/data/com.rodina21.game.edward/files/'..name}
+    if type(getGameDirectory)=='function' then local ok,d=pcall(getGameDirectory); if ok and d then table.insert(p,1,d..'/'..name) end end
+    return p
+end
+function CM.accessory(item)
+    if item.accessory==true then return true end
+    local m=CM.meta[tonumber(item.model_id or item.index)]
+    return m and m.accessory or (not m and (item.name or ''):find('Аксессуар',1,true)~=nil)
+end
+function CM.color(item)
+    if item.color_id~=nil then return math.max(0,math.floor(tonumber(item.color_id) or 0)) end
+    return math.max(0,math.floor(tonumber(item.amount) or 0))
+end
+function CM.initialize()
+    if CM.started then return end; CM.started=true
+    lua_thread.create(function()
+        for _,path in ipairs(CM.paths('items.json')) do
+            local f=io.open(path,'rb')
+            if f then
+                local raw=f:read('*a'); f:close()
+                local ok,items=pcall(cjson.decode,raw)
+                if ok and type(items)=='table' then
+                    for i,it in ipairs(items) do
+                        CM.meta[tonumber(it.id)]={icon=tostring(it.icon or (tostring(it.id)..'.webp')),accessory=tonumber(it.type)==2,name=u8:decode(it.name or '')}
+                        if i%128==0 then wait(0) end
+                    end
+                    break
+                end
+            end
+        end
+        for _,path in ipairs(CM.paths('items.zip')) do
+            local f=io.open(path,'rb')
+            if f then
+                local size=f:seek('end'); local n=math.min(size,65557); f:seek('set',size-n); local tail=f:read(n); local e
+                for j=#tail-21,1,-1 do if tail:sub(j,j+3)=='PK\5\6' then e=j;break end end
+                if e then
+                    local count,off=CM.u16(tail,e+10),CM.u32(tail,e+16); f:seek('set',off)
+                    for i=1,count do
+                        local h=f:read(46);if not h or #h<46 or h:sub(1,4)~='PK\1\2' then break end
+                        local nl,xl,cl=CM.u16(h,29),CM.u16(h,31),CM.u16(h,33)
+                        local name=f:read(nl);f:seek('cur',xl+cl)
+                        local icon=name:match('^icons/48/(.+)$')
+                        if icon then CM.entries[icon]={off=CM.u32(h,43),size=CM.u32(h,21),method=CM.u16(h,11)} end
+                        if i%128==0 then wait(0) end
+                    end
+                    CM.archive=f;local attr=lfs.attributes(path);CM.archiveStamp=tostring(size)..'_'..tostring(attr and attr.modification or 0);CM.indexReady=true;break
+                end
+                f:close()
+            end
+        end
+        CM.indexReady=true
+        CM.metadataReady=true
+        local stamp=CM.archiveStamp or 'none'; local dir=ROOT_DIR..'icons48_'..stamp..'/'
+        pcall(lfs.mkdir,ROOT_DIR);pcall(lfs.mkdir,dir)
+        while true do
+            wait(25)
+            if menu_open[0] and #CM.queue>0 and CM.now()-(CM.lastMotion or 0)>.22 then
+                local key=table.remove(CM.queue,1); local ent=CM.entries[key]
+                if ent and CM.archive and ent.method==0 and ent.size<262144 then
+                    local ok,data=pcall(function()
+                        CM.archive:seek('set',ent.off);local h=CM.archive:read(30)
+                        CM.archive:seek('set',ent.off+30+CM.u16(h,27)+CM.u16(h,29));return CM.archive:read(ent.size)
+                    end)
+                    if ok and data then local src={data=data,path=dir..key:gsub('[^%w%.%-_]','_')..'.png'};if CM.png(src) then CM.ready[key]={path=src.path} else CM.requested[key]='failed' end else CM.requested[key]='failed' end
+                else CM.requested[key]='failed' end
+            end
+        end
+    end)
+end
+function CM.png(src)
+    if doesFileExist(src.path) then return true end
+    local webp=src.path..'.webp';local f=io.open(webp,'wb');if not f then return false end;f:write(src.data);f:close()
+    local refs={};local env=require('android.jnienv')
+    local function ref(v) if v~=nil then refs[#refs+1]=v end;return v end
+    local stream
+    local ok=pcall(function()
+        local a=ref(env.NewStringUTF(webp));local b=ref(env.NewStringUTF(src.path))
+        local bitmap=ref(androidEnvUtil.CallStaticObjectMethod('android/graphics/BitmapFactory','decodeFile','(Ljava/lang/String;)Landroid/graphics/Bitmap;',a))
+        if bitmap==nil then error('icon decode failed') end
+        local fmt=ref(androidEnvUtil.GetStaticObjectField('android/graphics/Bitmap$CompressFormat','PNG','Landroid/graphics/Bitmap$CompressFormat;'))
+        stream=ref(androidEnvUtil.CallConstructor('java/io/FileOutputStream','(Ljava/lang/String;)V',b))
+        if stream==nil or fmt==nil then error('icon stream unavailable') end
+        local written=androidEnvUtil.CallBooleanMethod(bitmap,'compress','(Landroid/graphics/Bitmap$CompressFormat;ILjava/io/OutputStream;)Z',fmt,ffi.cast('jint',100),stream)
+        if written==false or written==0 then error('icon encode failed')end
+    end)
+    if stream~=nil then pcall(androidEnvUtil.CallVoidMethod,stream,'close','()V')end
+    for _,v in ipairs(refs)do if v~=nil then pcall(env.DeleteLocalRef,v)end end
+    os.remove(webp);if not ok then os.remove(src.path)end;return ok
+end
+function CM.texture(item)
+    local id=tonumber(item.model_id or item.index); if not id then return end
+    local meta=CM.meta[id]; local key=meta and meta.icon or (tostring(id)..'.webp')
+    local rec=CM.textures[key];if rec then rec.used=CM.tick;return rec.handle end
+    if not CM.requested[key] and CM.indexReady then CM.requested[key]=true;CM.queue[#CM.queue+1]=key end
+end
+function CM.upload()
+    CM.tick=CM.tick+1
+    if not menu_open[0] or CM.now()-(CM.lastMotion or 0)<.22 or CM.tick%2~=0 then return end
+    local key,src=next(CM.ready);if not key then return end;CM.ready[key]=nil
+    local ok,tex=pcall(function()
+        return imgui.CreateTextureFromFile(src.path)
+    end)
+    if ok and tex and tex~=0 then
+        local count,old,stamp=0,nil,math.huge
+        for k,v in pairs(CM.textures) do count=count+1;if v.used<CM.tick-2 and v.used<stamp then old,stamp=k,v.used end end
+        if count>=96 and old then pcall(imgui.ReleaseTexture,CM.textures[old].handle);CM.textures[old]=nil;CM.requested[old]=nil end
+        CM.textures[key]={handle=tex,used=CM.tick}
+    else CM.requested[key]='failed' end
+end
+function CM.icon(item,x,y,size)
+    local dl=imgui.GetWindowDrawList();local p=imgui.ImVec2(x,y)
+    dl:AddRectFilled(p,imgui.ImVec2(x+size,y+size),imgui.ColorConvertFloat4ToU32(Palette.bg_main),CM.k(10))
+    local tex=CM.texture(item)
+    if tex then dl:AddImage(tex,imgui.ImVec2(x+CM.k(4),y+CM.k(4)),imgui.ImVec2(x+size-CM.k(4),y+size-CM.k(4))) end
+end
+function CM.text(x,y,text,color,maxw)
+    local dl=imgui.GetWindowDrawList()
+    if maxw then dl:PushClipRect(imgui.ImVec2(x,y),imgui.ImVec2(x+maxw,y+imgui.GetTextLineHeight()+2),true) end
+    dl:AddText(imgui.ImVec2(x,y),imgui.ColorConvertFloat4ToU32(color or Palette.text_primary),text)
+    if maxw then dl:PopClipRect() end
+end
+function CM.scroll(key)
+    local io=imgui.GetIO();local st=CM[key] or {};CM[key]=st
+    if imgui.IsWindowHovered() and imgui.IsMouseClicked(0)then st.y=io.MousePos.y;st.start=st.y;st.drag=false end
+    if st.y and imgui.IsMouseDown(0)then
+        if math.abs(io.MousePos.y-st.start)>3 then st.drag=true end
+        if st.drag then imgui.SetScrollY(imgui.GetScrollY()+st.y-io.MousePos.y);CM.lastMotion=CM.now() end
+        st.y=io.MousePos.y
+    elseif not imgui.IsMouseDown(0)then
+        if st.drag then st.releaseAt=CM.now()end;st.y=nil;st.drag=false
+    end
+    return st.drag or CM.now()-(st.releaseAt or -100)<.12
+end
+function CM.start(isSell)
+    if CM.copy.stage=='choose'or CM.copy.stage=='name'then return end
+    local target,error=CM.activeConfig(isSell)
+    if not target or #target==0 then sampAddChatMessage('{FF0000}| {FFFF00}Central Market {FFFFFF}'..(error or'Нет незаблокированных товаров для запуска.'),-1);return end
+    CM.copy.armed=false;CM.copy.stage='idle'
+    local state={active=true,stage='waiting_dialog',current_idx=1,total=#target,current_item=nil,config=target}
+    if isSell then RunState.selling=state else RunState.buying=state end
+    menu_open[0]=false
+    lua_thread.create(function()
+        local ok,why=CM.prepareHide(state)
+        if not ok then CM.fail(state,why);return end
+        if not state.active then return end
+        watchShopProximity(function()return isSell and RunState.selling or RunState.buying end)
+        if lastSeenInteractPromptId then sendMarketInteract(lastSeenInteractPromptId)end
+    end)
+end
+
+function CM.now()
+    if CM.clock then return CM.clock() end
+    local ok,sock=pcall(require,'socket');CM.clock=ok and type(sock.gettime)=='function' and sock.gettime or (type(getGameTimer)=='function' and function()return getGameTimer()/1000 end or os.time)
+    return CM.clock()
+end
+function CM.touch(v) return math.max(48,CM.k(v)) end
+CM.colorNames={'Без цвета','Красный','Тёмно-оранжевый','Оранжевый','Жёлтый','Зелёный','Голубой','Синий','Розовый','Малиновый'}
+CM.swatches={{.50,.55,.60},{.94,.12,.16},{.76,.27,.04},{1,.49,.08},{1,.85,.12},{.18,.77,.28},{.21,.80,.98},{.18,.34,.94},{1,.49,.74},{.82,.08,.36}}
+function CM.blocked(it)
+    if CM.isUserLocked and CM.isUserLocked(it,true)then return 'Заблокировано вами'end
+    local untilTime=tonumber(it.time) or 0
+    if untilTime>os.time() then return 'КД '..CM.duration(untilTime-os.time()) end
+    if it.dom_timed then return 'КД' end
+    if it.dom_blocked then return 'Недоступен' end
+    if tonumber(it.cooldown) and tonumber(it.cooldown)>0 then return 'КД' end
+    if it.is_use==true or tonumber(it.is_use)==1 then return 'Используется' end
+    if it.hold==true or tonumber(it.hold)==1 then return 'Закреплён' end
+    if tonumber(it.blackout)==1 or it.blackout==true then return 'Недоступен' end
+    if it.available==false or tonumber(it.available)==0 then return 'Недоступен' end
+    if not tonumber(it.amount) or tonumber(it.amount)<1 then return 'Количество неизвестно' end
+end
+function CM.duration(n)
+    n=math.max(0,math.floor(n));return string.format('%02d:%02d:%02d',math.floor(n/3600),math.floor(n/60)%60,n%60)
+end
+function CM.details(it)
+    local t={'Слот '..tostring(it.slot or '?'),tostring(it.amount or '?')..' шт.'}
+    if tonumber(it.rating) and tonumber(it.rating)>=0 then t[#t+1]='Рейтинг '..it.rating end
+    if tonumber(it.quality) and tonumber(it.quality)>=0 then t[#t+1]='Кач. '..it.quality end
+    if tonumber(it.enchant) and tonumber(it.enchant)>0 then t[#t+1]='+'..it.enchant end
+    local blocked=CM.blocked(it);if blocked then t[#t+1]=blocked end
+    return table.concat(t,'  /  ')
+end
+function CM.add(item,target,path,isSell)
+    if CM.isUserLocked(item,isSell)then return end
+    if isSell and CM.blocked(item) then return end
+    for _,v in ipairs(target)do
+        if isSell and v.source_slot~=nil and tonumber(v.source_slot)==tonumber(item.slot) and tonumber(v.model_id)==tonumber(item.model_id or item.index) then return end
+    end
+    local it={name=item.name,model_id=item.model_id or item.index,amount=item.amount or item.max_amount or 1,max_amount=item.amount or item.max_amount,price=isSell and Prefs.default_sell_price or Prefs.default_buy_price,use_max=isSell==true}
+    if isSell then
+        it.accessory=item.accessory;it.source_slot=item.slot;it.quality=item.quality;it.rating=item.rating;it.enchant=item.enchant
+    elseif CM.accessory(item)then it.color_id=0 end
+    target[#target+1]=it;writeJsonToDisk(path,target)
+end
+function CM.groups(source,query,isSell,cache)
+    if cache.source~=source or cache.query~=query or cache.revision~=(CM.inventoryRevision or 0) or cache.expansion~=CM.expansion or cache.lockRevision~=(CM.lockRevision or 0) then
+        cache.groups={};local map={}
+        for _,it in ipairs(source)do
+            if query=='' or toLowerRu(it.name or ''):find(query,1,true)then
+                local key=tostring(it.model_id or it.index or it.name)
+                local group=map[key]
+                if not group then group={key=key,name=it.name,model_id=it.model_id,index=it.index,variants={},amount=0};map[key]=group;cache.groups[#cache.groups+1]=group end
+                group.variants[#group.variants+1]=it;group.amount=group.amount+(tonumber(it.amount or it.max_amount)or 0);if isSell and not tonumber(it.amount)then group.unknown=(group.unknown or 0)+1 end
+            end
+        end
+        for ordinal,g in ipairs(cache.groups)do g.ordinal=ordinal;g.locked=CM.groupLocked(g,isSell)end
+        table.sort(cache.groups,function(a,b)if a.locked~=b.locked then return not a.locked end;return a.ordinal<b.ordinal end)
+        cache.rows={}
+        CM.expanded=CM.expanded or {}
+        for _,g in ipairs(cache.groups)do
+            cache.rows[#cache.rows+1]={group=g,item=g.variants[1]}
+            if isSell and CM.expanded[g.key] and #g.variants>1 then
+                local ordered={};for _,v in ipairs(g.variants)do ordered[#ordered+1]=v end
+                table.sort(ordered,function(a,b)local al,bl=CM.isUserLocked(a,true),CM.isUserLocked(b,true);if al~=bl then return not al end;return(a.slot or 0)<(b.slot or 0)end)
+                for _,it in ipairs(ordered)do cache.rows[#cache.rows+1]={group=g,item=it,child=true}end
+            end
+        end
+        cache.source=source;cache.query=query;cache.revision=CM.inventoryRevision or 0;cache.expansion=CM.expansion;cache.lockRevision=CM.lockRevision or 0
+    end
+    return cache.rows
+end
+function CM.fail(state,label)
+    if not state or not state.active then return end
+    state.active=false;state.stage='error';state.error=label
+    if state==RunState.inventory_scan and CM.stopDOM then CM.stopDOM();sendMobileCEFClose()end
+    if CM.hide and CM.hide.owner==state then CM.hide.ending=CM.now()end
+    menu_open[0]=true
+    sampAddChatMessage('{FF0000}| {FFFF00}Central Market {FFFFFF}'..label..' {FF0000}By {00FFFF}Edward',-1)
+end
+function CM.watchdog()
+    for _,entry in ipairs({{RunState.inventory_scan,'Инвентарь'},{RunState.buying_scan,'Каталог'},{RunState.selling,'Продажа'},{RunState.buying,'Скупка'}})do
+        local st,label=entry[1],entry[2]
+        if st.active then
+            local now=CM.now()
+            local sig=tostring(st.stage)..':'..tostring(st.current_page)..':'..tostring(st.current_idx)..':'..tostring(st.last_packet_time or 0)..':'..tostring(st.progress or 0)
+            if sig~=st.watchSig then st.watchSig=sig;st.watchAt=now end
+            if now-(st.watchAt or now)>18 then
+                if st.stage=='closing' then st.active=false;menu_open[0]=true
+                else CM.fail(st,label..': нет ответа более 18 секунд. Этап: '..tostring(st.stage)..(st.expectedSlots and(' ('..tostring(st.seenCount or 0)..'/'..st.expectedSlots..' слотов)')or'')..'. Повторите действие.') end
+            end
+        else st.watchSig=nil end
+    end
+end
+function CM.row(raw,name)
+    return {name=name,slot=tonumber(raw.slot),model_id=tonumber(raw.item),amount=tonumber(raw.amount),max_amount=tonumber(raw.amount),
+        quality=tonumber(raw.quality),rating=tonumber(raw.rating),enchant=tonumber(raw.enchant),time=tonumber(raw.time),cooldown=tonumber(raw.cooldown),amount_source=raw.amount_source,dom_text=raw.dom_text,dom_blocked=raw.dom_blocked,dom_timed=raw.dom_timed,accessory=raw.accessory,
+        available=raw.available,is_use=raw.is_use,hold=raw.hold,blackout=raw.blackout,text=raw.text,description=raw.description}
+end
+
+function CM.resetInventory()
+    CM.inventory={slots={},observed={},count=0,maxSlots=nil}
+    stock_items={};list_cache_sell.query=nil
+    CM.inventoryRevision=(CM.inventoryRevision or 0)+1
+end
+function CM.updateInventory(data,action)
+    CM.inventory=CM.inventory or {slots={},observed={},count=0}
+    local inv=CM.inventory;local expected=tonumber(data.max_slot)
+    if expected and expected>=1 and expected<=16384 then inv.maxSlots=math.floor(expected)end
+    for _,raw in pairs(data.items or {})do
+        if type(raw)=='table'then
+            local slot=tonumber(raw.slot)
+            if slot and slot>=0 and slot%1==0 and slot<16384 then
+                if not inv.observed[slot]then inv.observed[slot]=true;inv.count=inv.count+1 end
+                local id=tonumber(raw.item);local old=inv.slots[slot]
+                if not id or id<=0 then inv.slots[slot]=nil
+                else
+                    local merged={}
+                    if tonumber(action)==2 and old and tonumber(old.item)==id then for k,v in pairs(old)do merged[k]=v end end
+                    for k,v in pairs(raw)do merged[k]=v end
+                    merged.slot=slot;inv.slots[slot]=merged
+                end
+            end
+        end
+    end
+    CM.inventoryRevision=(CM.inventoryRevision or 0)+1
+    return inv
+end
+function CM.inventoryRows()
+    local rows={}
+    for slot,raw in pairs(CM.inventory and CM.inventory.slots or {})do
+        local id=tonumber(raw.item)
+        if id and id>0 then
+            local name=name_lookup[tostring(id)] or(CM.meta[id]and CM.meta[id].name)or('Предмет #'..id)
+            local it=CM.row(raw,name);it.slot=slot;rows[#rows+1]=it
+        end
+    end
+    table.sort(rows,function(a,b)return a.slot<b.slot end)
+    return rows
+end
+function CM.inventoryStats()
+    local result={occupied=0,quantityKnown=0,quantityUnknown=0,seen=CM.inventory and CM.inventory.count or 0,maxSlots=CM.inventory and CM.inventory.maxSlots}
+    for _,raw in pairs(CM.inventory and CM.inventory.slots or {})do
+        result.occupied=result.occupied+1
+        if tonumber(raw.amount)then result.quantityKnown=result.quantityKnown+1 else result.quantityUnknown=result.quantityUnknown+1 end
+    end
+    return result
+end
+
+function CM.sameVariant(config,row)
+    if config.source_slot~=nil and tonumber(config.source_slot)~=tonumber(row.slot) then return false end
+    for _,key in ipairs({'quality','rating','enchant'})do if config[key]~=nil and tonumber(config[key])~=tonumber(row[key])then return false end end
+    return true
+end
+
+
+
+CM.locks=readJsonFromDisk(ROOT_DIR..'cm_locks.json')
+if type(CM.locks.sell)~='table'then CM.locks.sell={}end
+if type(CM.locks.buy)~='table'then CM.locks.buy={}end
+function CM.lockKey(it,isSell,group)
+    local id=tostring(it.model_id or it.index or it.item or '')
+    local slot=it.source_slot;if slot==nil then slot=it.slot end
+    return isSell and not group and slot~=nil and('slot:'..slot..':'..id)or('id:'..id)
+end
+function CM.isUserLocked(it,isSell)
+    if not isSell then return false end
+    if not CM.locks then return false end
+    local map=isSell and CM.locks.sell or CM.locks.buy
+    return map[CM.lockKey(it,isSell,true)]==true or map[CM.lockKey(it,isSell,false)]==true
+end
+function CM.groupLocked(g,isSell)
+    for _,it in ipairs(g.variants)do if not CM.isUserLocked(it,isSell)then return false end end
+    return #g.variants>0
+end
+function CM.toggleLock(it,isSell,variants)
+    if not isSell then return end
+    local map=isSell and CM.locks.sell or CM.locks.buy
+    if variants then
+        local locked=true;for _,v in ipairs(variants)do if not CM.isUserLocked(v,isSell)then locked=false end end
+        if locked then map[CM.lockKey(it,isSell,true)]=nil end
+        for _,v in ipairs(variants)do map[CM.lockKey(v,isSell,false)]=not locked or nil end
+    else
+        local key=CM.lockKey(it,isSell,false)
+        if CM.isUserLocked(it,isSell)then map[key]=nil;map[CM.lockKey(it,isSell,true)]=nil else map[key]=true end
+    end
+    writeJsonToDisk(ROOT_DIR..'cm_locks.json',CM.locks)
+    CM.lockRevision=(CM.lockRevision or 0)+1
+end
+function CM.slotText(n)
+    local last=n%10;local teen=n%100
+    return tostring(n)..' '..((teen>=11 and teen<=14)and'слотов'or(last==1 and'слот'or(last>=2 and last<=4 and'слота'or'слотов')))
+end
+function CM.activeConfig(isSell)
+    local active={};local src=isSell and sell_cfg or buy_cfg
+    for _,it in ipairs(src)do
+        if not CM.isUserLocked(it,isSell)then
+            if it.needs_color then return nil,'Выберите цвет аксессуара '..tostring(it.name)end
+            if not tonumber(it.price)or tonumber(it.price)<=0 then return nil,'Укажите цену для '..tostring(it.name)end
+            if not(not isSell and CM.accessory(it))and(not tonumber(it.amount)or tonumber(it.amount)<1)then return nil,'Укажите количество для '..tostring(it.name)end
+            active[#active+1]=it
+        end
+    end
+    return active
+end
+function CM.displayName(it)
+ local name=it.name or'Без названия'
+ if name:match('^Предмет%s*#?%d+$')then return'Без названия'end
+ return name
+end
+function CM.drawSource(row,j,isSell,target,path,chosen,drag,stride)
+    local k=CM.k;local g,it=row.group,row.item;local p=imgui.GetCursorScreenPos();local w=imgui.GetContentRegionAvail().x;local dl=imgui.GetWindowDrawList();local h=stride-k(12)
+    local candidate=it;local allBlocked=true
+    if not row.child and isSell then
+        candidate=nil
+        for _,v in ipairs(g.variants)do
+            if not CM.blocked(v)then allBlocked=false;if not chosen[tostring(v.model_id)..':'..tostring(v.slot)]and not candidate then candidate=v end end
+        end
+    else allBlocked=isSell and CM.blocked(it)~=nil or CM.isUserLocked(it,isSell)end
+    local locked=row.child and CM.isUserLocked(it,isSell)or(not row.child and CM.groupLocked(g,isSell))
+    local bg=locked and CM.rgba(37,38,44)or(row.child and CM.rgba(19,34,44)or Palette.bg_secondary)
+    dl:AddRectFilled(p,imgui.ImVec2(p.x+w,p.y+h),imgui.ColorConvertFloat4ToU32(bg),k(12))
+    CM.icon(it,p.x+k(row.child and 22 or 10),p.y+k(22),k(66))
+    local x=p.x+k(row.child and 100 or 88)
+    CM.text(x,p.y+k(10),u8(CM.displayName(g)),locked and Palette.text_secondary or nil,w-(x-p.x)-k(65))
+    local line1,line2
+    if not row.child and #g.variants>1 then
+        line1='Всего '..CM.slotText(#g.variants)
+        line2=g.unknown and('Количество: '..g.amount..' + ?')or('Количество: '..g.amount)
+    else
+        line1=isSell and(tostring(it.amount or '?')..' шт. / '..CM.slotText(1))or'Нажмите, чтобы добавить'
+        local attrs={};if it.quality and it.quality>=0 then attrs[#attrs+1]='Кач. '..it.quality end
+        if it.rating and it.rating>=0 then attrs[#attrs+1]='Рейтинг '..it.rating end
+        if it.enchant and it.enchant>0 then attrs[#attrs+1]='+'..it.enchant end
+        line2=table.concat(attrs,' / ')
+    end
+    if locked then line2='Заблокировано вами'elseif allBlocked and isSell then line2=CM.blocked(it)or'Недоступен'end
+    CM.text(x,p.y+k(52),u8(line1),Palette.text_secondary,w-(x-p.x)-k(140))
+    CM.text(x,p.y+k(94),u8(line2),locked and Palette.accent_danger or Palette.text_secondary,w-(x-p.x)-k(140))
+    imgui.SetCursorScreenPos(p)
+    imgui.InvisibleButton('##cm_card'..j,imgui.ImVec2(math.max(20,w-k(isSell and 140 or 70)),h))
+    local cardClick=imgui.IsItemHovered()and imgui.IsMouseReleased(0)
+    if isSell then
+        imgui.SetCursorScreenPos(imgui.ImVec2(p.x+w-k(62),p.y+k(4)))
+        if imgui.Button(fa(locked and'lock'or'lock_open')..'##cm_lock'..j,imgui.ImVec2(k(56),CM.touch(56)))and not drag then CM.toggleLock(it,isSell,not row.child and g.variants or nil)end
+    end
+    local buttonY=p.y+h-CM.touch(62)-k(4)
+    if isSell and not row.child and #g.variants>1 then
+        imgui.SetCursorScreenPos(imgui.ImVec2(p.x+w-k(128),buttonY))
+        if imgui.Button((CM.expanded[g.key]and'-'or'>')..'##cm_expand'..j,imgui.ImVec2(k(56),CM.touch(62)))and not drag then CM.expanded[g.key]=not CM.expanded[g.key];CM.expansion=(CM.expansion or 0)+1 end
+    end
+    local selected=isSell and(not candidate or chosen[tostring(candidate.model_id)..':'..tostring(candidate.slot)])or false
+    imgui.SetCursorScreenPos(imgui.ImVec2(p.x+w-k(64),buttonY));imgui.PushFont(fnt_icons_lg)
+    local clicked=imgui.Button((selected and fa('check')or fa('plus'))..'##cm_add'..j,imgui.ImVec2(k(58),CM.touch(62)))
+    imgui.PopFont()
+    if(clicked or cardClick)and not drag and not allBlocked and not selected and candidate then CM.add(candidate,target,path,isSell)end
+    imgui.SetCursorScreenPos(imgui.ImVec2(p.x,p.y+stride));imgui.Dummy(imgui.ImVec2(1,0))
+end
+
+
+CM.hideJS=[==[(function(){
+var id=__HIDE__,state=window.__edwardCMHidden;
+if(state)state.dispose(false);
+var style=document.createElement('style');style.id='edward-cm-hidden';
+style.textContent='.view-inventory,.inventory,.inventory-main,.inventory__character-wrapper,.inventory__main-inventory-wrapper{visibility:hidden!important;opacity:0!important;pointer-events:none!important}';document.head.appendChild(style);
+var deadline=Date.now()+5000;
+state={id:id,touch:function(){deadline=Date.now()+5000;},dispose:function(restore){clearInterval(state.timer);style.remove();if(window.__edwardCMHidden===state)delete window.__edwardCMHidden;
+var grid=document.querySelector('.inventory-main .inventory-grid');if(restore&&grid&&grid.getClientRects().length&&typeof window.executeEvent==='function')window.executeEvent('cef.toggleServerCursor','[true,true]');}};
+state.timer=setInterval(function(){if(Date.now()>deadline)state.dispose(true);},500);window.__edwardCMHidden=state;
+if(window.cef&&window.cef.SendMessage)window.cef.SendMessage('__edward_cm_hide|'+id,0);
+})();]==]
+function CM.releaseHide(restore)
+    local st=CM.hide;CM.hide=nil
+    if st and CM.bridge then pcall(CM.bridge.execute,'if(window.__edwardCMHidden&&window.__edwardCMHidden.id==='..st.id..')window.__edwardCMHidden.dispose('..tostring(restore==true)..');')end
+end
+function CM.prepareHide(owner)
+    if not Prefs.hide_inventory then CM.releaseHide(false);return true end
+    if not PK.mode or not PK.mode:find('/RakLua',1,true)then return false,'Не подключён локальный обработчик CEF для скрытия.'end
+    local ok,why=CM.connectDOM();if not ok then return false,'Не удалось включить скрытие CEF: '..tostring(why)end
+    CM.releaseHide(false);CM.hideSerial=(CM.hideSerial or 0)+1
+    local id=math.floor(CM.now()*1000)%1000000000+CM.hideSerial
+    local st={id=id,owner=owner,started=CM.now(),lastTouch=CM.now()};CM.hide=st
+    local sent,error=CM.bridge.execute(CM.hideJS:gsub('__HIDE__',tostring(id)))
+    if not sent then CM.hide=nil;return false,tostring(error)end
+    while CM.hide==st and owner.active and not st.ready and CM.now()-st.started<2 do wait(25)end
+    if CM.hide~=st or not owner.active then CM.releaseHide(false);return false,'Действие отменено'end
+    if not st.ready then CM.releaseHide(false);return false,'CEF не подтвердил скрытие окна. Повторите действие.'end
+    return true
+end
+function CM.hideMessage(text)
+    local id=text:match('^__edward_cm_hide|(%d+)$')
+    if CM.hide and tonumber(id)==CM.hide.id then CM.hide.ready=true end
+end
+function CM.filterHidden(text)
+    local st=CM.hide;if not st or not st.ready or not PK.invOpen then return false end
+    if text:find('cef.toggleServerCursor',1,true)and text:match('%[%s*true%s*,')then return true end
+    if text:find('cef.hud.updateVisibleComponents',1,true)and text:gsub('%s+',''):find('[[]]',1,true)then return true end
+    return false
+end
+function CM.stepHide()
+    local st=CM.hide;if not st then return end
+    if not st.owner.active then
+        st.ending=st.ending or CM.now()
+        if not PK.invOpen then CM.releaseHide(false);return end
+        if not st.closeSent then st.closeSent=true;sendMobileCEFClose()end
+        if CM.now()-st.ending>2 then CM.releaseHide(true)end
+        return
+    end
+    if CM.now()-st.lastTouch>1 then
+        st.lastTouch=CM.now()
+        local ok=CM.bridge.execute('if(window.__edwardCMHidden&&window.__edwardCMHidden.id==='..st.id..')window.__edwardCMHidden.touch();')
+        if not ok then st.owner.active=false;CM.releaseHide(true)end
+    end
+end
+
+
+CM.sellProfiles=readJsonFromDisk(ROOT_DIR..'cm_sell_profiles.json')
+CM.copy={armed=false,stage='idle',name=ffi.new('char[128]')}
+CM.gameColors={3424921343,3430425855,3871088383,3587652863,1020739839,1020778495,1010751487,3611088127,3611066111}
+for i,n in ipairs(CM.gameColors)do CM.swatches[i+1]={math.floor(n/16777216)%256/255,math.floor(n/65536)%256/255,math.floor(n/256)%256/255}end
+function CM.price(raw)
+    if type(raw)=='number'then return raw>0 and math.floor(raw)or nil end
+    if type(raw)~='string'then return end
+    local ok,decoded=pcall(function()return u8:decode(raw)end);if ok then raw=decoded end
+    local s=toLowerRu(raw):gsub('{%x+}',''):gsub('%s','')
+    local n=s:match('([%d%.,]+)');if not n then return end
+    local factor=s:find('ккк',1,true)and 1000000000 or(s:find('кк',1,true)and 1000000 or(s:find('к',1,true)and 1000 or 1))
+    if factor>1 then n=n:gsub(',','.')else n=n:gsub('[%.,]','')end
+    n=tonumber(n);if not n or n<=0 then return end;return math.floor(n*factor+.5)
+end
+function CM.copyColor(value)
+    if value==nil then return 0 end
+    local n=tonumber(value);if not n then return end
+    if n>=0 and n<=9 and n%1==0 then return n end
+    if n<0 then n=n+4294967296 end
+    for i,v in ipairs(CM.gameColors)do if n==v then return i end end
+end
+function CM.armCopy()
+    if RunState.selling.active or RunState.buying.active or RunState.inventory_scan.active or RunState.buying_scan.active then return end
+    CM.copy={armed=true,stage='waiting',started=CM.now(),name=ffi.new('char[128]'),rows={},seen={},seenCount=0}
+    menu_open[0]=false
+    sampAddChatMessage('{FF0000}| {FFFF00}Central Market {FFFFFF}Откройте продажу или скупку нужной лавки. После чтения появится создание конфига. {FF0000}By {00FFFF}Edward',-1)
+end
+function CM.captureShop(data,action)
+    local st=CM.copy
+    if not st.armed or type(data)~='table'or type(data.items)~='table'then return end
+    local kind=tonumber(data.type);if kind~=9 and kind~=10 then return end
+    if st.type and st.type~=kind then return end
+    st.type=kind;st.last=CM.now();st.stage='reading'
+    local expected=tonumber(data.max_slot);if expected and expected>0 and expected<=16384 then st.expected=expected end
+    for _,raw in pairs(data.items)do
+        local slot=tonumber(raw.slot)
+        if slot and slot>=0 and slot<16384 then
+            if not st.seen[slot]then st.seen[slot]=true;st.seenCount=st.seenCount+1 end
+            if raw.item and tonumber(raw.item)>0 and tonumber(raw.available)~=0 then
+                local value={}
+                if tonumber(action)==2 and st.rows[slot]and st.rows[slot].item==raw.item then for k,v in pairs(st.rows[slot])do value[k]=v end end
+                for k,v in pairs(raw)do value[k]=v end;st.rows[slot]=value
+            else st.rows[slot]=nil end
+        end
+    end
+end
+function CM.copyConfig(kind)
+    local st=CM.copy;local rows={};local keys={};for key in pairs(st.rows)do keys[#keys+1]=key end;table.sort(keys)
+    for _,key in ipairs(keys)do
+        local raw=st.rows[key];local id=tonumber(raw.item);local price=CM.price(raw.price or raw.text)
+        if not price then return nil,'Не удалось прочитать цену одной из позиций. Конфиг не сохранён.'end
+        local acs=CM.meta[id]and CM.meta[id].accessory or false
+        local item={model_id=id,name=name_lookup[tostring(id)]or(CM.meta[id]and CM.meta[id].name)or'Без названия',amount=tonumber(raw.amount),max_amount=tonumber(raw.amount),price=price,
+            quality=tonumber(raw.quality),enchant=tonumber(raw.enchant),accessory=acs,use_max=false,foreign_slot=key,price_display_only=raw.price==nil,raw_price_text=raw.text}
+        if not item.amount or item.amount<1 then item.amount=nil;item.needs_amount=true end
+        if kind=='buy'and acs then
+            item.color_id=CM.copyColor(raw.color)
+            if item.color_id==nil then item.needs_color=true end
+        end
+        rows[#rows+1]=item
+    end
+    if #rows==0 then return nil,'В лавке нет доступных товаров.'end
+    return rows
+end
+function CM.saveCopy()
+    local st=CM.copy;local name=ffi.string(st.name):match('^%s*(.-)%s*$')
+    if not name or name==''then st.error='Введите название конфига.';return end
+    local profiles=st.kind=='sell'and CM.sellProfiles or buy_profiles
+    if profiles[name]then st.error='Такое название уже существует. Выберите другое.';return end
+    local config,error=CM.copyConfig(st.kind);if not config then st.error=error;return end
+    profiles[name]=config
+    writeJsonToDisk(st.kind=='sell'and(ROOT_DIR..'cm_sell_profiles.json')or FILE_BUY_PROFILES,profiles)
+    CM.profileKind=st.kind;selected_buy_profile=name;buy_config_modal_open[0]=true
+    st.stage='idle';st.armed=false
+end
+function CM.stepCopy()
+    local st=CM.copy
+    if st.armed then
+        if st.stage=='reading'and st.expected and st.seenCount>=st.expected and CM.now()-st.last>.4 then
+            st.armed=false;st.stage='closing';st.closeAt=CM.now();sendMobileCEFClose()
+        elseif st.stage=='reading'and CM.now()-(st.last or st.started)>18 then
+            st.armed=false;st.stage='idle';menu_open[0]=true
+            sampAddChatMessage('{FF0000}| {FFFF00}Central Market {FFFFFF}Копирование отменено: лавка не открыта или получены не все слоты. {FF0000}By {00FFFF}Edward',-1)
+        end
+    elseif st.stage=='closing'and(not PK.invOpen or CM.now()-st.closeAt>2)then st.stage='choose';menu_open[0]=true end
+end
+function CM.copyDialog()
+    local st=CM.copy;if st.stage~='choose'and st.stage~='name'then return end
+    local sw,sh=getScreenResolution();local w=math.min(sw*.86,880);local h=math.min(sh*.78,480)
+    imgui.SetNextWindowPos(imgui.ImVec2(sw/2,sh/2),imgui.Cond.Always,imgui.ImVec2(.5,.5));imgui.SetNextWindowSize(imgui.ImVec2(w,h),imgui.Cond.Always)
+    if imgui.Begin('##cm_copy_dialog',nil,imgui.WindowFlags.NoTitleBar+imgui.WindowFlags.NoResize+imgui.WindowFlags.NoMove)then
+        imgui.PushFont(fnt_main);imgui.TextColored(Palette.accent_primary,u8'Создать конфиг из лавки');imgui.Separator()
+        local n=0;for _ in pairs(st.rows)do n=n+1 end
+        imgui.Text(u8('Считано позиций: '..n))
+        if st.stage=='choose'then
+            imgui.Text(u8(st.type==9 and'Получена продажа лавки'or'Получена скупка лавки'))
+            imgui.TextWrapped(u8'Сохранить как конфиг продажи или скупки?')
+            if imgui.Button(u8'Продажа',imgui.ImVec2((w-50)/2,CM.touch(76)))then st.kind='sell';st.stage='name'end
+            imgui.SameLine();if imgui.Button(u8'Скупка',imgui.ImVec2((w-50)/2,CM.touch(76)))then st.kind='buy';st.stage='name'end
+        else
+            imgui.Text(u8(st.kind=='sell'and'Конфиг продажи'or'Конфиг скупки'))
+            imgui.PushItemWidth(w-40);imgui.InputTextWithHint('##cm_copy_name',u8'Название конфига',st.name,ffi.sizeof(st.name));imgui.PopItemWidth()
+            imgui.TextWrapped(u8'Копируются отображённые цены: 25.12кк = 25 120 000. Если игра округлила надпись, точная исходная цена неизвестна.')
+            if st.error then imgui.TextWrapped(u8(st.error))end
+            if imgui.Button(u8'Создать конфиг',imgui.ImVec2((w-50)/2,CM.touch(76)))then CM.saveCopy()end
+            imgui.SameLine();if imgui.Button(u8'Назад',imgui.ImVec2((w-50)/2,CM.touch(76)))then st.stage='choose'end
+        end
+        if imgui.Button(u8'Отмена##cm_copy',imgui.ImVec2(w-40,CM.touch(64)))then st.stage='idle';st.armed=false end
+        imgui.PopFont()
+    end;imgui.End()
+end
+
+Prefs.hide_inventory=loaded_sets.hide_inventory~=false
+function CM.money(value)
+    local n=tonumber(value)or 0
+    local s=string.format('%.0f',math.abs(n))
+    return(n<0 and'-'or'')..s:reverse():gsub('(%d%d%d)','%1 '):reverse():gsub('^ ','')
+end
+function CM.parseNumber(s)
+    s=tostring(s or''):gsub('%s','')
+    if not s:match('^%d+$')then return nil end
+    local n=tonumber(s);if not n or n>9007199254740991 then return nil end
+    return n
+end
+function CM.numberField(id,buf,value,width)
+    imgui.PushItemWidth(width)
+    local changed=imgui.InputText(id,buf,32,imgui.InputTextFlags.CharsDecimal)
+    local active=imgui.IsItemActive()
+    local parsed=changed and CM.parseNumber(ffi.string(buf))or nil
+    if not active then
+        local p,q=imgui.GetItemRectMin(),imgui.GetItemRectMax()
+        local padding=imgui.GetStyle().FramePadding
+        local dl=imgui.GetWindowDrawList()
+        dl:AddRectFilled(imgui.ImVec2(p.x+2,p.y+2),imgui.ImVec2(q.x-2,q.y-2),imgui.ColorConvertFloat4ToU32(imgui.GetStyle().Colors[imgui.Col.FrameBg]),CM.k(8))
+        CM.text(p.x+padding.x,p.y+padding.y,CM.money(value),nil,q.x-p.x-padding.x*2)
+    end
+    imgui.PopItemWidth()
+    return changed,parsed,active
+end
+Prefs.default_buy_price=math.max(1,math.min(2000000000,tonumber(loaded_sets.default_buy_price)or 1))
+Prefs.default_sell_price=math.max(1,math.min(2000000000,tonumber(loaded_sets.default_sell_price)or 2000000000))
+CM.defaultPriceBuffers={ffi.new('char[32]',tostring(Prefs.default_buy_price)),ffi.new('char[32]',tostring(Prefs.default_sell_price))}
+function CM.priceSettings()
+    imgui.TextColored(Palette.accent_primary,u8'Начальные цены новых товаров')
+    for i,key in ipairs{'default_buy_price','default_sell_price'}do
+        imgui.Text(u8(i==1 and'Скупка: начальная цена' or'Продажа: начальная цена'))
+        local changed,n=CM.numberField('##cm_defaultprice'..i,CM.defaultPriceBuffers[i],Prefs[key],CM.k(470))
+        if changed and n and n>=1 and n<=2000000000 then Prefs[key]=n;CM.prefsDirtyAt=CM.now()end
+        imgui.TextColored(Palette.text_secondary,u8(CM.money(Prefs[key])..' руб.'))
+    end
+    imgui.TextWrapped(u8'Только для новых позиций. Цены сохранённых и скопированных товаров не меняются. Допустимо: от 1 до 2 000 000 000 руб.')
+    imgui.Separator()
+end
+CM.history={rows={},pending={},revision=0,filter=0,query=ffi.new('char[128]'),today=ffi.new('bool[1]',false),index={},indexReady=false}
+function CM.historyName(s)
+    s=s:gsub('%s*%([iI][dD]:%s*%d+%)',''):gsub('^%s+',''):gsub('%s+$','')
+    local prefixes={};for _,v in ipairs(QUALITY_TAGS or{})do prefixes[#prefixes+1]=v end
+    table.sort(prefixes,function(a,b)return #a>#b end)
+    for _,v in ipairs(prefixes)do if toLowerRu(s:sub(1,#v+1))==toLowerRu(v..' ')then return s:sub(#v+2)end end
+    return s
+end
+function CM.parseTrade(text)
+    if type(text)~='string'then return end
+    text=text:gsub('{%x+}',''):gsub('^%s+','')
+    if text:sub(1,12)=='[\208\155\208\176\208\178\208\186\208\176]'then local ok,v=pcall(function()return u8:decode(text)end);if ok then text=v end end
+    if text:sub(1,7)~='[Лавка]'then return end
+    local kind,player,body,count,total
+    for _,form in ipairs{{'buy','продал Вам'},{'sell','приобрел у Вас'},{'sell','приобрёл у Вас'}}do
+        player,body,count,total=text:match('^%[Лавка%]%s+(.-)%s+'..form[2]..'%s+(.+)%s+%(([%d%s]+)%s+шт%.%)%s+за%s+([%d%.%s]+)%s+руб%.')
+        if player then kind=form[1];break end
+    end
+    if not kind then return end
+    count=CM.parseNumber(count);total=CM.parseNumber(total:gsub('%.',''))
+    if not count or count<1 or not total or total<0 then return end
+    return{kind=kind,player=player,name=CM.historyName(body),raw_name=body,count=count,total=total,time=os.time()}
+end
+function CM.recordTrade(text)
+    local row=CM.parseTrade(text);if not row then return end
+    local h=CM.history;h.rows[#h.rows+1]=row;h.pending[#h.pending+1]=row
+    if #h.rows>2000 then table.remove(h.rows,1)end
+    h.revision=h.revision+1
+end
+function CM.flushHistory(force)
+    local h=CM.history
+    if CM.prefsDirtyAt and(force or CM.now()-CM.prefsDirtyAt>.7)then writeJsonToDisk(FILE_SETTINGS,Prefs);CM.prefsDirtyAt=nil end
+    if not h.loaded and not force then return end
+    if #h.pending==0 or(not force and CM.now()-(h.flushed or 0)<.3)then return end
+    h.flushed=CM.now()
+    local f=io.open(ROOT_DIR..'cm_trade_history.jsonl','ab');if not f then h.saveError=true;return end
+    local written=0
+    for i=1,math.min(#h.pending,force and #h.pending or 32)do
+        local row=h.pending[i];local saved={}
+        for key,value in pairs(row)do saved[key]=type(value)=='string'and u8(value)or value end
+        local ok,line=pcall(cjson.encode,saved)
+        if not ok or not f:write(line..'\n')then break end
+        written=written+1
+    end
+    f:close();for i=1,written do table.remove(h.pending,1)end
+    h.saveError=written==0
+end
+function CM.loadHistory()
+    local h=CM.history;local loaded={};local f=io.open(ROOT_DIR..'cm_trade_history.jsonl','rb')
+    if f then
+        local size=f:seek('end');local start=math.max(0,size-2097152);f:seek('set',start);if start>0 then f:read('*l')end
+        local n=0
+        for line in f:lines()do
+            local ok,row=pcall(cjson.decode,line)
+            if ok and type(row)=='table'and(row.kind=='buy'or row.kind=='sell')and type(row.name)=='string'and type(row.player)=='string'and tonumber(row.count)and tonumber(row.total)and tonumber(row.time)then
+                for key,value in pairs(row)do if type(value)=='string'then row[key]=u8:decode(value)end end
+                loaded[#loaded+1]=row
+            end
+            n=n+1;if n%64==0 then wait(0)end
+        end
+        f:close()
+    end
+    for _,row in ipairs(h.rows)do loaded[#loaded+1]=row end
+    while #loaded>2000 do table.remove(loaded,1)end
+    h.rows=loaded;h.loaded=true;h.revision=h.revision+1
+end
+function CM.historyIndexStep()
+    local h=CM.history;if h.indexReady or not CM.metadataReady then return end
+    if not h.indexSource then h.indexSource=name_lookup end
+    for i=1,80 do
+        local key,value=next(h.indexSource,h.indexKey);h.indexKey=key
+        if not key then
+            if h.indexSource==name_lookup then h.indexSource=CM.meta else h.indexReady=true end
+            return
+        end
+        local name=type(value)=='table'and(value.name or value.n)or value
+        if type(name)=='string'and tonumber(key)then
+            name=toLowerRu(CM.historyName(name));local id=tonumber(key)
+            if h.index[name]==nil then h.index[name]=id elseif h.index[name]~=id then h.index[name]=false end
+        end
+    end
+end
+function CM.drawHistory(width)
+    local h=CM.history;local k=CM.k
+    imgui.TextColored(Palette.accent_primary,fa('clock_rotate_left')..'  '..u8'История сделок')
+    for i,label in ipairs{'Все','Продажи','Покупки'}do
+        if i>1 then imgui.SameLine()end
+        local active=h.filter==i-1;if active then imgui.PushStyleColor(imgui.Col.Button,Palette.accent_primary)end
+        if imgui.Button(u8(label)..'##cm_history'..i,imgui.ImVec2(k(190),CM.touch(62)))then h.filter=i-1 end
+        if active then imgui.PopStyleColor()end
+    end
+    imgui.SameLine();imgui.Checkbox(u8'Сегодня',h.today)
+    imgui.PushItemWidth(width-k(45));imgui.InputText('##cm_historysearch',h.query,128);imgui.PopItemWidth()
+    local query=toLowerRu(u8:decode(ffi.string(h.query)));local day=h.today[0]and os.date('%Y-%m-%d')or''
+    local cache=h.cache
+    if not cache or cache.rev~=h.revision or cache.query~=query or cache.filter~=h.filter or cache.day~=day then
+        cache={rev=h.revision,query=query,filter=h.filter,day=day,rows={},income=0,expense=0}
+        for i=#h.rows,1,-1 do
+            local row=h.rows[i]
+            if(h.filter==0 or h.filter==1 and row.kind=='sell'or h.filter==2 and row.kind=='buy')and(day==''or os.date('%Y-%m-%d',row.time)==day)and(query==''or toLowerRu(row.name..' '..row.player):find(query,1,true))then
+                cache.rows[#cache.rows+1]=row
+                local key=row.kind=='sell'and'income'or'expense';cache[key]=cache[key]+row.total
+            end
+        end
+        h.cache=cache
+    end
+    imgui.TextColored(Palette.accent_primary,u8('Доход: + '..CM.money(cache.income)..' руб.'));imgui.SameLine()
+    imgui.TextColored(Palette.accent_danger,u8('Расход: - '..CM.money(cache.expense)..' руб.'))
+    if h.saveError then imgui.TextWrapped(u8'Не удалось сохранить историю. Записи остаются в памяти; сохранение будет повторено.')end
+    imgui.BeginChild('##cm_historyrows',imgui.ImVec2(0,0),false);CM.scroll('historyScroll')
+    local stride=k(174);local scroll=imgui.GetScrollY();local first=math.max(1,math.floor(scroll/stride));local last=math.min(#cache.rows,first+math.ceil(imgui.GetContentRegionAvail().y/stride)+2)
+    if first>1 then imgui.Dummy(imgui.ImVec2(1,(first-1)*stride))end
+    for i=first,last do
+        local row=cache.rows[i];local p=imgui.GetCursorScreenPos();local w=imgui.GetContentRegionAvail().x;local income=row.kind=='sell';local color=income and Palette.accent_primary or Palette.accent_danger
+        local dl=imgui.GetWindowDrawList();dl:AddRectFilled(p,imgui.ImVec2(p.x+w,p.y+stride-k(10)),imgui.ColorConvertFloat4ToU32(Palette.bg_secondary),k(12))
+        local id=h.index[toLowerRu(row.name)]
+        if id then CM.icon({model_id=id,name=row.name},p.x+k(12),p.y+k(36),k(86))else CM.text(p.x+k(26),p.y+k(55),fa(income and'arrow_up'or'arrow_down'),color)end
+        local x=p.x+k(112)
+        CM.text(x,p.y+k(8),u8((income and'У вас купили: 'or'Вам продали: ')..row.name),color,w-k(130))
+        CM.text(x,p.y+k(46),u8((income and'Покупатель: 'or'Продавец: ')..row.player),nil,w-k(130))
+        CM.text(x,p.y+k(84),u8(CM.money(row.count)..' шт.   '..(income and'+ 'or'- ')..CM.money(row.total)..' руб.'),color,w-k(130))
+        CM.text(x,p.y+k(122),os.date('%d.%m.%Y  %H:%M:%S',row.time),Palette.text_secondary,w-k(130))
+        imgui.SetCursorScreenPos(imgui.ImVec2(p.x,p.y+stride));imgui.Dummy(imgui.ImVec2(1,0))
+    end
+    if last<#cache.rows then imgui.Dummy(imgui.ImVec2(1,(#cache.rows-last)*stride))end
+    if #cache.rows==0 then imgui.TextWrapped(u8'Сделок пока нет. Здесь появятся покупки и продажи из сообщений лавки в чате.')end
+    imgui.EndChild()
+end
+
+function CM.trade(isSell,width)
+    local k=CM.k;local target=isSell and sell_cfg or buy_cfg;local source=isSell and stock_items or catalog_items
+    local path=isSell and FILE_CFG_SELL or FILE_CFG_BUY;local search=isSell and filter_buf_sell or filter_buf_buy
+    local cache=isSell and list_cache_sell or list_cache_buy;local avail=imgui.GetContentRegionAvail()
+    local pad=k(20);local gap=k(18);local left=math.floor((width-2*pad-gap)*.40);local right=width-2*pad-gap-left
+    local top=imgui.GetCursorPosY();local header=CM.touch(76);local footer=CM.touch(76);local bodyY=top+header+gap
+    local bodyH=math.max(k(90),avail.y-header-footer-2*gap-k(8));local searchH=CM.touch(76)
+    local rx=pad+left+gap
+    imgui.SetCursorPos(imgui.ImVec2(pad,top+10));imgui.Text(u8(isSell and 'Мой инвентарь' or 'Каталог'))
+    imgui.SetCursorPos(imgui.ImVec2(pad+left-k(190),top))
+    if imgui.Button(fa('rotate')..' '..u8'Обновить',imgui.ImVec2(k(185),header))then
+        if isSell then menu_open[0]=false;startInventoryScan()
+        else RunState.buying_scan={active=true,stage='waiting_dialog',current_page=1,all_items={},current_dialog_id=nil};watchShopProximity(function()return RunState.buying_scan end);if lastSeenInteractPromptId then sendMarketInteract(lastSeenInteractPromptId)end;menu_open[0]=false end
+    end
+    imgui.SetCursorPos(imgui.ImVec2(rx,top+10));imgui.Text(u8(isSell and 'К продаже: 'or 'К скупке: ')..#target)
+    imgui.SetCursorPos(imgui.ImVec2(width-pad-k(180),top))
+    if imgui.Button(fa('trash')..' '..u8'Очистить',imgui.ImVec2(k(180),header))then
+        for i=#target,1,-1 do table.remove(target,i)end;qty_bufs_sell={};qty_bufs_buy={};cost_bufs_sell={};cost_bufs_buy={};writeJsonToDisk(path,target)
+    end
+    imgui.SetCursorPos(imgui.ImVec2(pad,bodyY));imgui.PushItemWidth(left)
+    imgui.PushStyleVarVec2(imgui.StyleVar.FramePadding,imgui.ImVec2(k(16),math.max(10,(searchH-imgui.GetTextLineHeight())/2)))
+    imgui.InputTextWithHint('##cm_search',u8'Поиск по названию...',search,ffi.sizeof(search));imgui.PopStyleVar();imgui.PopItemWidth()
+    local query=toLowerRu(u8:decode(ffi.string(search)));local rows=CM.groups(source,query,isSell,cache)
+    local chosen={};for _,it in ipairs(target)do chosen[isSell and (tostring(it.model_id)..':'..tostring(it.source_slot))or tostring(it.model_id)]=true end
+    imgui.SetCursorPos(imgui.ImVec2(pad,bodyY+searchH+k(8)))
+    if imgui.BeginChild('##cm_source_'..tostring(isSell),imgui.ImVec2(left,math.max(10,bodyH-searchH-k(8))),false)then
+        local drag=CM.scroll('sourceScroll');local stride=math.max(k(164),CM.touch(62)*2+k(16));local sy=imgui.GetScrollY();local vh=bodyH-searchH-k(8)
+        local first=math.max(1,math.floor(sy/stride)+1);local last=math.min(#rows,math.ceil((sy+vh)/stride)+1)
+        if first>1 then imgui.Dummy(imgui.ImVec2(1,(first-1)*stride))end
+        for j=first,last do CM.drawSource(rows[j],j,isSell,target,path,chosen,drag,stride)end
+        if last<#rows then imgui.Dummy(imgui.ImVec2(1,(#rows-last)*stride))end
+        if #rows==0 then imgui.TextWrapped(u8'Товары не найдены. Обновите список или измените поиск.')end
+    end
+    imgui.EndChild()
+    imgui.SetCursorPos(imgui.ImVec2(rx,bodyY))
+    if imgui.BeginChild('##cm_target_'..tostring(isSell),imgui.ImVec2(right,bodyH),false)then
+        CM.scroll('targetScroll');local remove
+        local ab=isSell and qty_bufs_sell or qty_bufs_buy;local pb=isSell and cost_bufs_sell or cost_bufs_buy
+        local padY=math.max(10,(CM.touch(64)-imgui.GetTextLineHeight())/2)
+        imgui.PushStyleVarVec2(imgui.StyleVar.FramePadding,imgui.ImVec2(k(10),padY))
+        for i,it in ipairs(target)do
+            local acs=not isSell and CM.accessory(it);local p=imgui.GetCursorScreenPos();local w=imgui.GetContentRegionAvail().x;local h=math.max(k(246),k(162)+CM.touch(64)+k(12))
+            if p.y+h>=imgui.GetWindowPos().y and p.y<=imgui.GetWindowPos().y+bodyH then
+                local dl=imgui.GetWindowDrawList();dl:AddRectFilled(p,imgui.ImVec2(p.x+w,p.y+h),imgui.ColorConvertFloat4ToU32(Palette.bg_secondary),k(12))
+                CM.icon(it,p.x+k(12),p.y+k(28),k(70));CM.text(p.x+k(100),p.y+k(10),u8(CM.displayName(it)),nil,w-k(isSell and 230 or 170))
+                if CM.isUserLocked(it,isSell)then CM.text(p.x+k(100),p.y+k(48),u8'Заблокировано вами',Palette.accent_danger,w-k(150))
+                elseif isSell then
+                    local label=it.source_slot~=nil and '1 слот'or'Подходящие слоты'
+                    if it.quality and it.quality>=0 then label=label..' / Кач. '..it.quality end
+                    if it.rating and it.rating>=0 then label=label..' / Рейтинг '..it.rating end
+                    if it.enchant and it.enchant>0 then label=label..' / +'..it.enchant end
+                    CM.text(p.x+k(100),p.y+k(48),u8(label),Palette.text_secondary,w-k(150))
+                end
+                if isSell then
+                    imgui.SetCursorScreenPos(imgui.ImVec2(p.x+w-k(118),p.y+k(4)))
+                    if imgui.Button(fa(CM.isUserLocked(it,isSell)and'lock'or'lock_open')..'##cm_tgtlock'..i,imgui.ImVec2(k(52),CM.touch(56)))then CM.toggleLock(it,isSell)end
+                end
+                imgui.SetCursorScreenPos(imgui.ImVec2(p.x+w-k(58),p.y+k(4)))
+                if imgui.Button(fa('xmark')..'##cm_rm'..i,imgui.ImVec2(k(52),CM.touch(56)))then remove=i end
+                local x=p.x+k(100);local y=p.y+k(86);local fw=math.max(k(75),(w-k(122))*.5)
+                CM.text(x,y,u8(acs and 'Цвет аксессуара'or 'Количество'),Palette.text_secondary)
+                CM.text(x+fw,y,u8'Цена за шт.',Palette.text_secondary)
+                imgui.SetCursorScreenPos(imgui.ImVec2(x,y+k(34)))
+                if acs then
+                    local c=CM.color(it);local a=CM.swatches[c+1]or CM.swatches[1]
+                    imgui.PushStyleColor(imgui.Col.Button,imgui.ImVec4(a[1]*.45,a[2]*.45,a[3]*.45,1))
+                    if imgui.Button(u8(it.needs_color and'Выберите цвет'or(CM.colorNames[c+1]or('Цвет '..c)))..'##cm_color'..i,imgui.ImVec2(fw-k(10),CM.touch(64)))then CM.selectedColor={item=it,path=path,target=target};imgui.OpenPopup('##cm_colors')end
+                    imgui.PopStyleColor()
+                else
+                    if not ab[i]then ab[i]=ffi.new('char[32]',tostring(it.amount or 1))end
+                    local changed,n=CM.numberField('##cm_amount'..i,ab[i],it.amount or 1,fw-k(isSell and 92 or 10))
+                    if changed then
+                        it.amount=n or 0;it.needs_amount=nil;if isSell then it.use_max=false end;writeJsonToDisk(path,target)
+                    end
+                    if isSell then
+                        imgui.SameLine();local was=it.use_max
+                        if was then imgui.PushStyleColor(imgui.Col.Button,Palette.accent_primary)end
+                        if imgui.Button(u8'Макс.'..'##cm_max'..i,imgui.ImVec2(k(76),CM.touch(64)))then it.use_max=not was;if it.use_max and it.max_amount then it.amount=it.max_amount;ab[i]=ffi.new('char[32]',tostring(it.amount))end;writeJsonToDisk(path,target)end
+                        if was then imgui.PopStyleColor()end
+                    end
+                end
+                if not pb[i]then pb[i]=ffi.new('char[32]',tostring(it.price or 0))end
+                imgui.SetCursorScreenPos(imgui.ImVec2(x+fw,y+k(34)))
+                local changed,n=CM.numberField('##cm_price'..i,pb[i],it.price or 0,fw-k(10))
+                if changed then it.price=n or 0;writeJsonToDisk(path,target)end
+                CM.text(x,y+k(42)+CM.touch(64),u8((acs and 'Цвет выбран' or(CM.money(it.amount or 0)..' шт.'))..' / '..CM.money(it.price or 0)..' руб.'),Palette.text_secondary,w-k(120))
+            end
+            imgui.SetCursorScreenPos(imgui.ImVec2(p.x,p.y+h+k(12)));imgui.Dummy(imgui.ImVec2(1,0))
+        end
+        imgui.PopStyleVar()
+        if remove then table.remove(target,remove);qty_bufs_sell={};qty_bufs_buy={};cost_bufs_sell={};cost_bufs_buy={};writeJsonToDisk(path,target)end
+        if #target==0 then imgui.TextWrapped(u8'Нажмите «+» рядом с нужным предметом слева.')end
+        if imgui.BeginPopup('##cm_colors')then
+            imgui.Text(u8'Цвет аксессуара');imgui.Separator()
+            for id=0,9 do
+                if id%2==1 then imgui.SameLine()end
+                local pos=imgui.GetCursorScreenPos();local c=CM.swatches[id+1];local size=imgui.ImVec2(k(300),CM.touch(76))
+                imgui.InvisibleButton('##pickcolor'..id,size)
+                local dl=imgui.GetWindowDrawList();local r=k(13);local cx=pos.x+k(24);local cy=pos.y+size.y/2
+                dl:AddCircleFilled(imgui.ImVec2(cx,cy),r,imgui.ColorConvertFloat4ToU32(imgui.ImVec4(c[1],c[2],c[3],1)))
+                if id==0 then dl:AddLine(imgui.ImVec2(cx-r,cy+r),imgui.ImVec2(cx+r,cy-r),0xffffffff,2)end
+                CM.text(pos.x+k(48),pos.y+(size.y-imgui.GetTextLineHeight())/2,u8(CM.colorNames[id+1]))
+                local sel=CM.selectedColor
+                if sel and CM.color(sel.item)==id then dl:AddRect(pos,imgui.ImVec2(pos.x+size.x,pos.y+size.y),imgui.ColorConvertFloat4ToU32(Palette.accent_primary),k(8),15,2)end
+                if imgui.IsItemClicked()and sel then sel.item.color_id=id;sel.item.needs_color=nil;writeJsonToDisk(sel.path,sel.target);imgui.CloseCurrentPopup()end
+            end
+            imgui.EndPopup()
+        end
+    end
+    imgui.EndChild()
+    local fy=bodyY+bodyH+gap;imgui.SetCursorPos(imgui.ImVec2(pad,fy+k(10)))
+    imgui.TextColored(Palette.text_secondary,u8('Лавка: '..Prefs.shop_name))
+    local total=0;for _,it in ipairs(target)do if not CM.isUserLocked(it,isSell)then total=total+(tonumber(it.price)or 0)*(not isSell and CM.accessory(it)and 1 or (isSell and it.use_max and tonumber(it.max_amount))or tonumber(it.amount)or 0)end end
+    imgui.SetCursorPos(imgui.ImVec2(rx,fy+k(10)));imgui.Text(u8('Итого: '..formatCash(total)..' руб'))
+    imgui.SetCursorPos(imgui.ImVec2(width-pad-k(390),fy));imgui.PushStyleColor(imgui.Col.Button,Palette.accent_primary);imgui.PushStyleColor(imgui.Col.Text,Palette.bg_main)
+    local state=isSell and RunState.selling or RunState.buying
+    if imgui.Button(u8(state.active and 'Остановить'or(isSell and 'Выставить на продажу'or 'Начать скупку')),imgui.ImVec2(k(390),footer))then if state.active then state.active=false else CM.start(isSell)end end
+    imgui.PopStyleColor(2);imgui.SetCursorPosY(fy+footer)
+end
+
+function CM.connectDOM()
+ if CM.bridge then return true end
+ local ok,value=pcall(function()return(function()
+local M={}
+
+function M.new()
+
+    local ffi=require 'ffi'
+
+    local env=require 'android.jnienv'
+
+    local jni=require 'android.jni-raw'
+
+    local receiver,method
+
+    local function checked(value,label)
+
+        if env.ExceptionCheck()~=0 then env.ExceptionClear();error(label..': Java exception')end
+
+        if value==nil or value==ffi.NULL then error(label..': unavailable')end
+
+        return value
+
+    end
+
+    local function connect()
+
+        if receiver then return end
+
+        local refs={}
+
+        local function ref(v,label)v=checked(v,label);refs[#refs+1]=v;return v end
+
+        local ok,why=pcall(function()
+
+            local activity=checked(jni.activity,'Activity')
+
+            local cls=ref(env.GetObjectClass(activity),'Activity class')
+
+            local field=checked(env.GetFieldID(cls,'webView','Lbc6;'),'GTASA.webView Lbc6;')
+
+            local view=ref(env.GetObjectField(activity,field),'WebView controller')
+
+            local vc=ref(env.GetObjectClass(view),'Controller class')
+
+            local found=checked(env.GetMethodID(vc,'e','(Ljava/lang/String;Ljava/lang/Long;)V'),'UI JavaScript method')
+
+            receiver=checked(env.NewGlobalRef(view),'Controller reference');method=found
+
+
+
+        end)
+
+        for i=#refs,1,-1 do pcall(env.DeleteLocalRef,refs[i])end
+
+        if not ok then error(why)end
+
+    end
+
+    local api={}
+
+    function api.execute(code)
+
+        local ok,why=pcall(function()
+
+            connect()
+
+            local text=checked(env.NewStringUTF(code),'JavaScript string')
+
+            local called,problem=pcall(function()
+
+                local args=ffi.new('jvalue[2]')
+
+                args[0].l=text;args[1].l=ffi.NULL
+
+                env.CallVoidMethodA(receiver,method,args)
+
+                if env.ExceptionCheck()~=0 then env.ExceptionClear();error('JavaScript dispatch: Java exception')end
+
+            end)
+
+            env.DeleteLocalRef(text)
+
+            if not called then error(problem)end
+
+
+
+        end)
+
+
+
+        return ok,why
+
+    end
+
+    function api.close()
+
+        if receiver then pcall(env.DeleteGlobalRef,receiver);receiver=nil;method=nil end
+
+    end
+
+    return api
+
+end
+
+return M
+end)().new()end)
+ if ok then CM.bridge=value;return true end
+ return false,tostring(value)
+end
+
+CM.domJS=[==[
+(function(){
+'use strict';
+var id=__REQUEST__, started=Date.now(), previous='', stable=0, finished=false, timer=null;
+if(window.__edwardCMReader)window.__edwardCMReader.dispose();
+var api={id:id,dispose:function(){finished=true;clearInterval(timer);if(window.__edwardCMReader===api)delete window.__edwardCMReader;}};
+window.__edwardCMReader=api;
+function send(value){
+ if(finished)return;
+ if(!window.cef||typeof window.cef.SendMessage!=='function'){api.dispose();return;}
+ var text=JSON.stringify(value), bytes=new TextEncoder().encode(text), hex='';
+ for(var i=0;i<bytes.length;i++)hex+=bytes[i].toString(16).padStart(2,'0');
+ var total=Math.ceil(hex.length/850);
+ if(total>512){api.dispose();return;}
+ finished=true;clearInterval(timer);
+ for(var n=0;n<total;n++)window.cef.SendMessage('__edward_cm_dom|'+id+'|'+(n+1)+'|'+total+'|'+hex.slice(n*850,(n+1)*850),0);
+}
+function snapshot(){
+ var grids=Array.from(document.querySelectorAll('.inventory-main .inventory-grid'));
+ var grid=grids.find(function(g){return g.getClientRects().length>0;});
+ if(!grid||grid.querySelector('.inventory-grid__loader:not(.inventory-grid__loader_invisible)'))return null;
+ var search=grid.querySelector('.inventory-search__search-field');
+ if(search&&search.value.trim())return {error:'search'};
+ var slots=grid.querySelector('.inventory-grid__grid');if(!slots)return null;
+ var cells=slots.querySelectorAll(':scope > .inventory-item-hoc');if(!cells.length)return null;
+ var items=[];
+ for(var slot=0;slot<cells.length;slot++){
+  var item=cells[slot].querySelector('.inventory-item');if(!item)return null;
+  var image=item.querySelector('.inventory-item__image');
+  if(!image){if(item.classList.contains('inventory-item--hoverable'))return null;continue;}
+  var alt=(image.getAttribute('alt')||'').match(/^ID:\s*(\d+)$/i);
+  var src=(image.getAttribute('src')||'').match(/\/(?:\+?icons)\/\d+\/(\d+)\.[a-z]+(?:[?#].*)?$/i);
+  var itemId=Number((alt||src||[])[1]);if(!Number.isSafeInteger(itemId)||itemId<=0)return null;
+  var label=item.querySelector('.inventory-item__amount');var text=label?label.textContent.trim():'';
+  var compact=text.replace(/\s/g,'');var digits=/^\d{1,3}(?:[.,]\d{3})+$/.test(compact)?compact.replace(/[.,]/g,''):compact;
+  var value=/^\d+$/.test(digits)?Number(digits):0;
+  var accessory=!!item.querySelector('.inventory-item__activity-icon.icon-type-accessories');
+  var upgrade=compact.match(/^\+(\d+)$/);
+  var row={slot:slot,id:itemId,amount:accessory?1:(value||1),accessory:accessory,label:text.slice(0,120),source:value&&!accessory?'dom_count':'dom_single'};
+  if(accessory&&value)row.quality=value;
+  if(upgrade)row.enchant=Number(upgrade[1]);
+  if(/^\d+:\d{2}:\d{2}$/.test(compact)||/^\d+\s*(?:\u0434|d)/i.test(text))row.timed=true;
+  row.blocked=item.matches('[aria-disabled="true"], .inventory-item--disabled, .inventory-item--blackout');
+  items.push(row);
+ }
+ return {slots:cells.length,items:items};
+}
+function poll(){
+ if(finished)return;
+ if(Date.now()-started>10000){send({error:'timeout'});return;}
+ var value=snapshot();if(!value)return;
+ var current=JSON.stringify(value);
+ if(current!==previous){previous=current;stable=Date.now();return;}
+ if(Date.now()-stable>=400)send(value);
+}
+timer=setInterval(poll,100);poll();
+})();
+
+]==]
+
+function CM.readClientMessage(bs)
+    if type(raknetBitStreamGetReadOffset)~='function'or type(raknetBitStreamSetReadOffset)~='function'then return end
+    local offset=raknetBitStreamGetReadOffset(bs)
+    local ok,text=pcall(function()
+        raknetBitStreamResetReadPointer(bs)
+        if raknetBitStreamReadInt8(bs)~=220 or raknetBitStreamReadInt8(bs)~=18 then return end
+        local n=raknetBitStreamReadInt16(bs);if n<0 then n=n+65536 end
+        if n<1 or n>32767 or n+4>raknetBitStreamGetNumberOfBytesUsed(bs)then return end
+        return raknetBitStreamReadString(bs,n)
+    end)
+    raknetBitStreamSetReadOffset(bs,offset)
+    if ok then return text end
+end
+function CM.domMessage(text)
+    local id,part,total,hex=text:match('^__edward_cm_dom|(%d+)|(%d+)|(%d+)|([%x]+)$')
+    local st=CM.dom
+    if not id or not st or tonumber(id)~=st.id or not RunState.inventory_scan.active then return end
+    part,total=tonumber(part),tonumber(total)
+    if total<1 or total>512 or part<1 or part>total or #hex>850 or #hex%2~=0 then st.error='Повреждён ответ интерфейса';return end
+    if st.total and st.total~=total then st.error='Изменилось число частей ответа';return end
+    st.total=total;st.parts[part]=hex
+    local n=0;for i=1,total do if st.parts[i]then n=n+1 end end
+    if n==total then st.payload=table.concat(st.parts)end
+end
+function CM.applyDOM(result)
+    if type(result)~='table'then return false,'Неверный ответ интерфейса' end
+    if result.error then
+        local errors={search='Очистите поиск в игровом инвентаре и повторите обновление.',timeout='Интерфейс инвентаря не подготовился за 10 секунд.'}
+        return false,errors[result.error]or('Ошибка интерфейса: '..tostring(result.error))
+    end
+    local slots=tonumber(result.slots)
+    if not slots or slots<1 or slots>16384 or type(result.items)~='table'then return false,'Не найден список слотов в интерфейсе.'end
+    local state=RunState.inventory_scan
+    if state.expectedSlots and slots~=state.expectedSlots then return false,'Размер списка CEF не совпадает с инвентарём. Повторите обновление.'end
+    local inv=CM.inventory or {slots={},observed={},count=0};local seen={}
+    for _,it in ipairs(result.items)do
+        local slot,id,amount=tonumber(it.slot),tonumber(it.id),tonumber(it.amount)
+        if not slot or slot<0 or slot>=slots or slot%1~=0 or seen[slot]or not id or id<1 or id%1~=0 or not amount or amount<1 or amount%1~=0 or amount>2147483647 then return false,'Некорректные данные слота CEF.'end
+        local old=inv.slots[slot]
+        if inv.observed[slot]and(not old or tonumber(old.item)~=id)then return false,'Предметы изменились во время чтения. Повторите обновление.'end
+        seen[slot]=it
+    end
+    for slot,raw in pairs(inv.slots)do if slot<slots and not seen[slot]then return false,'CEF ещё не отобразил все предметы. Повторите обновление.'end end
+    for slot,it in pairs(seen)do
+        local raw=inv.slots[slot]or{slot=slot,item=it.id,available=1}
+        raw.accessory=it.accessory==true;raw.amount=it.amount;raw.amount_source=it.source or'dom';raw.dom_text=it.label;raw.dom_blocked=it.blocked==true;raw.dom_timed=it.timed==true
+        if tonumber(it.quality)then raw.quality=tonumber(it.quality)end
+        if tonumber(it.enchant)then raw.enchant=tonumber(it.enchant)end
+        inv.slots[slot]=raw
+    end
+    inv.maxSlots=slots;CM.inventory=inv;CM.inventoryRevision=(CM.inventoryRevision or 0)+1
+    stock_items=CM.inventoryRows();state.domComplete=true
+    return true
+end
+function CM.pollDOM()
+    local st=CM.dom
+    if not st then return end
+    if not RunState.inventory_scan.active then CM.stopDOM();return end
+    if st.applied then return end
+    if st.error then CM.fail(RunState.inventory_scan,st.error);return end
+    if st.payload and not st.result then
+        local raw=st.payload:gsub('..',function(h)return string.char(tonumber(h,16))end)
+        local ok,result=pcall(cjson.decode,raw)
+        if not ok then CM.fail(RunState.inventory_scan,'Не удалось прочитать ответ CEF.');return end
+        st.result=result;st.payload=nil
+    end
+    if st.result and(st.result.error or RunState.inventory_scan.complete or not RunState.inventory_scan.expectedSlots)then
+        local ok,why=CM.applyDOM(st.result)
+        if ok then st.applied=true else CM.fail(RunState.inventory_scan,why)end
+    elseif CM.now()-st.started>12 then CM.fail(RunState.inventory_scan,'CEF не вернул количество предметов за 12 секунд. Повторите обновление.')end
+end
+function CM.stopDOM()
+    local st=CM.dom;CM.dom=nil
+    if st and CM.bridge then pcall(CM.bridge.execute,'if(window.__edwardCMReader&&window.__edwardCMReader.id==='..st.id..'){window.__edwardCMReader.dispose();}')end
+end
+function CM.beginDOM()
+    if not PK.mode or not PK.mode:find('/RakLua',1,true)then return false,'Для локального чтения CEF нужен работающий обработчик RakLua.'end
+    CM.stopDOM()
+    local ok,why=CM.connectDOM();if not ok then return false,'Не удалось подключиться к WebView: '..tostring(why)end
+    CM.domSerial=(CM.domSerial or 0)+1
+    local id=math.floor(CM.now()*1000)%1000000000+CM.domSerial
+    CM.dom={id=id,parts={},started=CM.now()}
+    local code=CM.domJS:gsub('__REQUEST__',tostring(id))
+    local sent,error=CM.bridge.execute(code)
+    if not sent then CM.dom=nil;return false,'Не удалось запустить чтение CEF: '..tostring(error)end
+    return true
+end
 
 imgui.OnInitialize(function()
     local io = imgui.GetIO()
@@ -786,6 +1932,19 @@ imgui.OnInitialize(function()
     style.Colors[imgui.Col.ScrollbarGrabHovered] = Palette.bg_tertiary
     style.Colors[imgui.Col.ScrollbarGrabActive]  = Palette.accent_primary
 
+    style.Colors[imgui.Col.Button] = CM.rgba(24,52,61)
+    style.Colors[imgui.Col.ButtonHovered] = CM.rgba(30,86,96)
+    style.Colors[imgui.Col.ButtonActive] = CM.rgba(28,112,124)
+    style.Colors[imgui.Col.FrameBg] = CM.rgba(20,35,46)
+    style.Colors[imgui.Col.FrameBgHovered] = CM.rgba(27,58,68)
+    style.Colors[imgui.Col.FrameBgActive] = CM.rgba(27,72,81)
+    style.Colors[imgui.Col.Header] = CM.rgba(24,65,74)
+    style.Colors[imgui.Col.HeaderHovered] = CM.rgba(30,86,96)
+    style.Colors[imgui.Col.HeaderActive] = CM.rgba(28,112,124)
+    style.Colors[imgui.Col.CheckMark] = Palette.accent_primary
+    style.Colors[imgui.Col.SliderGrab] = Palette.accent_primary
+    style.Colors[imgui.Col.SliderGrabActive] = Palette.accent_primary
+    style.Colors[imgui.Col.TextSelectedBg] = CM.rgba(23,99,113)
     local config = imgui.ImFontConfig()
     config.MergeMode = false
     
@@ -807,6 +1966,10 @@ end)
 imgui.OnFrame(
     function() return menu_open[0] or menu_alpha > 0.001 or RunState.inventory_scan.active or RunState.buying_scan.active or RunState.selling.active or RunState.buying.active end,
     function(this)
+        CM.scale=math.max(0.40, math.min(1.0, select(2,getScreenResolution())/1020))
+        local touchIO=imgui.GetIO()
+        if imgui.IsMouseDown(0) and math.abs(touchIO.MouseDelta.y)>0.5 then CM.lastMotion=CM.now() end
+        CM.upload()
         local io = imgui.GetIO()
         local sw, sh = getScreenResolution()
 
@@ -857,7 +2020,7 @@ imgui.OnFrame(
                         subtitle = u8"Подготовка интерфейса CEF..."
                     elseif RunState.inventory_scan.stage == "parsing" then
                         title = u8"Чтение предметов"
-                        subtitle = u8"Сбор данных... Не закрывайте окно"
+                        subtitle=u8('Слоты: '..tostring(RunState.inventory_scan.seenCount or 0)..' / '..tostring(RunState.inventory_scan.expectedSlots or '?')..(RunState.inventory_scan.domComplete and ' / Количество считано' or ' / Читаю количество из CEF...'))
                     end
                 elseif RunState.buying_scan.active then
                     icon = fa('shop')
@@ -919,12 +2082,12 @@ imgui.OnFrame(
                 dl:AddRectFilled(imgui.ImVec2(p.x + bar_margin, bar_y), imgui.ImVec2(p.x + bar_margin + bar_w, bar_y + bar_h), imgui.ColorConvertFloat4ToU32(imgui.ImVec4(accent_color.x, accent_color.y, accent_color.z, 0.18)), bar_h/2)
 
                 if is_waiting then
-                    local pulse = (math.sin(os.clock() * 4) + 1) * 0.5
+                    local pulse = (math.sin(CM.now() * 4) + 1) * 0.5
                     local seg_w = bar_w * 0.32
                     local seg_x = p.x + bar_margin + (bar_w - seg_w) * pulse
                     dl:AddRectFilled(imgui.ImVec2(seg_x, bar_y), imgui.ImVec2(seg_x + seg_w, bar_y + bar_h), imgui.ColorConvertFloat4ToU32(accent_color), bar_h/2)
                 else
-                    local t = (os.clock() * 0.6) % 1.0
+                    local t = (CM.now() * 0.6) % 1.0
                     local seg_w = bar_w * 0.4
                     local seg_x = p.x + bar_margin + (bar_w - seg_w) * t
                     dl:AddRectFilled(imgui.ImVec2(seg_x, bar_y), imgui.ImVec2(seg_x + seg_w, bar_y + bar_h), imgui.ColorConvertFloat4ToU32(accent_color), bar_h/2)
@@ -998,9 +2161,9 @@ imgui.OnFrame(
         imgui.PushStyleColor(imgui.Col.WindowBg, Palette.bg_main)
         imgui.PushStyleColor(imgui.Col.FrameBg, Palette.bg_tertiary)
         imgui.PushStyleColor(imgui.Col.Button, Palette.bg_tertiary)
-        imgui.PushStyleColor(imgui.Col.ButtonHovered, imgui.ImVec4(0.30, 0.30, 0.30, 1.0))
-        imgui.PushStyleColor(imgui.Col.ButtonActive, imgui.ImVec4(0.40, 0.40, 0.40, 1.0))
-        imgui.PushStyleColor(imgui.Col.ChildBg, imgui.ImVec4(0.06, 0.06, 0.06, 1.0))
+        imgui.PushStyleColor(imgui.Col.ButtonHovered, CM.rgba(30,86,96))
+        imgui.PushStyleColor(imgui.Col.ButtonActive, CM.rgba(28,112,124))
+        imgui.PushStyleColor(imgui.Col.ChildBg, Palette.bg_main)
         imgui.PushStyleColor(imgui.Col.Text, Palette.text_primary)
 
         if imgui.Begin("CentralMarketMobile", menu_open, flags) then
@@ -1022,375 +2185,30 @@ imgui.OnFrame(
                 menu_open[0] = false
             end
 
-            local title_text = "Central Market"
-            local title_w = imgui.CalcTextSize(title_text).x
-            imgui.SetCursorPosX((window_width - title_w) / 2)
-            imgui.SetCursorPosY(10)
-            imgui.Text(title_text)
-            imgui.Spacing()
-            imgui.Separator()
-            imgui.Spacing()
-
-            local tab_btn_w = (window_width - 40) / 4
-            local prev_tab_col = current_tab == 2
-            if prev_tab_col then imgui.PushStyleColor(imgui.Col.Button, Palette.accent_primary) end
-            if imgui.Button(u8"Скупка", imgui.ImVec2(tab_btn_w, 58)) then current_tab = 2 end
-            if prev_tab_col then imgui.PopStyleColor() end
-            imgui.SameLine()
-            local is_sell_tab = current_tab == 1
-            if is_sell_tab then imgui.PushStyleColor(imgui.Col.Button, Palette.accent_success) end
-            if imgui.Button(u8"Продажа", imgui.ImVec2(tab_btn_w, 58)) then current_tab = 1 end
-            if is_sell_tab then imgui.PopStyleColor() end
-            imgui.SameLine()
-            imgui.PushStyleColor(imgui.Col.Button, imgui.ImVec4(0.16, 0.62, 0.86, 1.0))
-            imgui.PushStyleColor(imgui.Col.ButtonHovered, imgui.ImVec4(0.22, 0.70, 0.95, 1.0))
-            imgui.PushStyleColor(imgui.Col.ButtonActive, imgui.ImVec4(0.10, 0.50, 0.72, 1.0))
-            if imgui.Button(u8"Telegram", imgui.ImVec2(tab_btn_w, 58)) then
-                local tg_url = "https://t.me/edward_scripts"
-
-                local opened = pcall(function()
-                    local env = require("android.jnienv")
-                    local urlStr = env.NewStringUTF(tg_url)
-                    local uri = androidEnvUtil.CallStaticObjectMethod("android/net/Uri", "parse", "(Ljava/lang/String;)Landroid/net/Uri;", urlStr)
-                    local actionView = androidEnvUtil.GetStaticObjectField("android/content/Intent", "ACTION_VIEW", "Ljava/lang/String;")
-                    local intent = androidEnvUtil.CallConstructor("android/content/Intent", "(Ljava/lang/String;Landroid/net/Uri;)V", actionView, uri)
-                    androidEnvUtil.CallVoidMethod(require("android.jni-raw").activity, "startActivity", "(Landroid/content/Intent;)V", intent)
-                end)
-
-                if opened then
-                    sampAddChatMessage("{FF0000}| {FFFF00} Central Market {FFFFFF}Открываю Telegram...", -1)
-                else
-                    if type(setClipboardText) == "function" then
-                        pcall(setClipboardText, tg_url)
-                    end
-                    sampAddChatMessage("{FF0000}| {FFFF00} Central Market {FFFFFF}Telegram: {00FFFF}" .. tg_url, -1)
-                    sampAddChatMessage("{FF0000}| {FFFF00} Central Market {FFFFFF}Ссылка скопирована в буфер обмена, вставьте её в браузер/Telegram", -1)
+            imgui.SetCursorPos(imgui.ImVec2(CM.k(24), CM.k(10)))
+            imgui.TextColored(Palette.accent_primary, "Central Market")
+            imgui.SetCursorPos(imgui.ImVec2(CM.k(24), CM.k(48)))
+            imgui.TextColored(Palette.accent_danger, "By")
+            imgui.SameLine(nil, 5)
+            imgui.TextColored(Palette.accent_primary, "Edward")
+            imgui.SetCursorPos(imgui.ImVec2(CM.k(20), CM.k(95)))
+            local tab_btn_w = (window_width - CM.k(80)) / 5
+            for _, tab in ipairs({{1, fa('tag')..'  '..u8"Продажа"}, {2, fa('cart_shopping')..'  '..u8"Скупка"}, {5, fa('clock_rotate_left')..'  '..u8"Сделки"}, {4, fa('file_lines')..'  '..u8"Конфиги"}, {3, fa('gear')..'  '..u8"Настройки"}}) do
+                if tab[1] ~= 1 then imgui.SameLine() end
+                local active = current_tab == tab[1]
+                if active then imgui.PushStyleColor(imgui.Col.Button, Palette.accent_primary);imgui.PushStyleColor(imgui.Col.Text, Palette.bg_main) end
+                if imgui.Button(tab[2], imgui.ImVec2(tab_btn_w, CM.touch(66))) then
+                    if tab[1] == 4 then CM.profileKind=(CM.lastTradeTab or 1)==1 and'sell'or'buy';selected_buy_profile=nil;buy_config_modal_open[0] = true else current_tab = tab[1];if current_tab==1 or current_tab==2 then CM.lastTradeTab=current_tab end end
                 end
+                if active then imgui.PopStyleColor(2) end
             end
-            imgui.PopStyleColor(3)
-            imgui.SameLine()
-            local is_settings_tab = current_tab == 3
-            if is_settings_tab then imgui.PushStyleColor(imgui.Col.Button, Palette.accent_primary) end
-            if imgui.Button(u8"Настройки", imgui.ImVec2(tab_btn_w, 58)) then current_tab = 3 end
-            if is_settings_tab then imgui.PopStyleColor() end
-            imgui.Separator()
+            imgui.Spacing()
 
             if current_tab == 1 or current_tab == 2 then
-                local is_sell = (current_tab == 1)
-                local source_items = is_sell and stock_items or catalog_items
-                local target_config = is_sell and sell_cfg or buy_cfg
-                local cfg_path = is_sell and FILE_CFG_SELL or FILE_CFG_BUY
+                CM.trade(current_tab == 1, window_width)
 
-                if imgui.Button(u8"Обновить список", imgui.ImVec2(560, 52)) then
-                    if is_sell then
-                        menu_open[0] = false
-                        startInventoryScan()
-                    else
-                        RunState.buying_scan = {active=true, stage='waiting_dialog', current_page=1, all_items={}, current_dialog_id=nil}
-                        watchShopProximity(function() return RunState.buying_scan end)
-                        if lastSeenInteractPromptId then sendMarketInteract(lastSeenInteractPromptId) end
-                        sampAddChatMessage("{FF0000}| {FFFF00} Central Market {FFFFFF}Подойдите к лавке и нажмите кнопку взаимодействия!", -1)
-                        menu_open[0] = false
-                    end
-                end
-                imgui.SameLine()
-                imgui.Dummy(imgui.ImVec2(10, 0))
-                imgui.SameLine()
-
-                local is_running
-                if is_sell then is_running = RunState.selling.active else is_running = RunState.buying.active end
-                if is_running then
-                    if imgui.Button(u8"Стоп", imgui.ImVec2(300, 52)) then
-                        if is_sell then RunState.selling.active = false else RunState.buying.active = false end
-                        sampAddChatMessage("{FF0000}| {FFFF00} Central Market {FFFFFF}Остановлено пользователем!", -1)
-                    end
-                else
-                    local btn_label = is_sell and u8"Выставить" or u8"Начать скупку"
-                    if imgui.Button(btn_label, imgui.ImVec2(300, 52)) then
-                        if #target_config == 0 then
-                            sampAddChatMessage("{FF0000}| {FFFF00} Central Market {FFFFFF}Список пуст!", -1)
-                        else
-                            if is_sell then
-                                RunState.selling = { active = true, stage = 'waiting_dialog', current_idx = 1, total = #sell_cfg, current_item = nil }
-                                watchShopProximity(function() return RunState.selling end)
-                                if lastSeenInteractPromptId then sendMarketInteract(lastSeenInteractPromptId) end
-                                sampAddChatMessage("{FF0000}| {FFFF00} Central Market {FFFFFF}Откройте лавку для автоматической продажи!", -1)
-                            else
-                                RunState.buying = { active = true, stage = 'waiting_dialog', current_idx = 1, total = #buy_cfg, current_item = nil }
-                                watchShopProximity(function() return RunState.buying end)
-                                if lastSeenInteractPromptId then sendMarketInteract(lastSeenInteractPromptId) end
-                                sampAddChatMessage("{FF0000}| {FFFF00} Central Market {FFFFFF}Откройте лавку для автоматической скупки!", -1)
-                            end
-                            menu_open[0] = false
-                        end
-                    end
-                end
-
-                if not is_sell then
-                    imgui.SameLine()
-                    if imgui.Button(u8"Конфиги##openbuyconfigs", imgui.ImVec2(180, 52)) then
-                        buy_config_modal_open[0] = true
-                    end
-                end
-
-                local search_buf = is_sell and filter_buf_sell or filter_buf_buy
-                imgui.PushItemWidth(420)
-                imgui.InputTextWithHint("##search_left", u8"Введите название товара для поиска...", search_buf, 256)
-                imgui.PopItemWidth()
-                imgui.SameLine()
-                if imgui.Button("X##clear_left", imgui.ImVec2(40, 40)) then
-                    ffi.fill(search_buf, ffi.sizeof(search_buf))
-                end
-                imgui.SameLine()
-                imgui.Dummy(imgui.ImVec2(10, 0))
-                imgui.SameLine()
-
-                local target_search_buf = is_sell and target_filter_sell or target_filter_buy
-                imgui.PushItemWidth(460)
-                local right_hint = is_sell and u8"Поиск в списке на продажу..." or u8"Поиск в списке скупки..."
-                imgui.InputTextWithHint("##search_right", right_hint, target_search_buf, 128)
-                imgui.PopItemWidth()
-                imgui.SameLine()
-                if imgui.Button(u8"X##clear_right", imgui.ImVec2(40, 40)) then
-                    ffi.fill(target_search_buf, ffi.sizeof(target_search_buf))
-                end
-
-                imgui.Spacing()
-                imgui.Separator()
-                imgui.Spacing()
-
-                imgui.Columns(2, "TradeColumnsFB", false)
-                imgui.SetColumnWidth(0, 630)
-                local list_area_h = math.max(300, imgui.GetContentRegionAvail().y - 10)
-                imgui.Text(u8"Доступные товары:")
-                local left_child_id = is_sell and "LeftListFB_sell" or "LeftListFB_buy"
-                if imgui.BeginChild(left_child_id, imgui.ImVec2(610, list_area_h), true) then
-                    local wheel = imgui.GetIO().MouseWheel
-                    if wheel ~= 0 and imgui.IsWindowHovered() then imgui.SetScrollY(imgui.GetScrollY() - wheel * 45) end
-                    local mp_l = imgui.GetIO().MousePos
-                    if imgui.IsMouseDown(0) and (imgui.IsWindowHovered() or drag_scroll.left_down) then
-                        if drag_scroll.left_down then
-                            imgui.SetScrollY(imgui.GetScrollY() - (mp_l.y - drag_scroll.left_y))
-                        end
-                        drag_scroll.left_down = true
-                        drag_scroll.left_y = mp_l.y
-                    else
-                        drag_scroll.left_down = false
-                    end
-                    local search_text = toLowerRu(u8:decode(ffi.string(search_buf)))
-                    local ui_cache = is_sell and list_cache_sell or list_cache_buy
-
-                    local filtered
-                    if ui_cache.query == search_text and ui_cache.source == source_items then
-                        filtered = ui_cache.items
-                    else
-                        filtered = {}
-                        for i, item in ipairs(source_items) do
-                            local nm = item.name or ""
-                            if search_text == "" or toLowerRu(nm):find(search_text, 1, true) then
-                                filtered[#filtered + 1] = { idx = i, item = item, name = nm }
-                            end
-                        end
-                        ui_cache.query = search_text
-                        ui_cache.source = source_items
-                        ui_cache.items = filtered
-                    end
-
-                    local total_f = #filtered
-                    if total_f > 0 then
-                        local row_h = imgui.GetTextLineHeightWithSpacing() + 4
-                        local scroll_y = imgui.GetScrollY()
-                        local view_h = list_area_h
-                        local first = math.max(1, math.floor(scroll_y / row_h) - 3)
-                        local last = math.min(total_f, math.ceil((scroll_y + view_h) / row_h) + 3)
-
-                        if first > 1 then imgui.Dummy(imgui.ImVec2(1, (first - 1) * row_h)) end
-
-                        for fi = first, last do
-                            local f = filtered[fi]
-                            local item = f.item
-                            local i = f.idx
-                            local disp = f.name
-                            if item.amount then disp = disp .. " [В наличии: " .. item.amount .. "]" end
-
-                            local already_added = false
-                            for _, v in ipairs(target_config) do
-                                if v.name == item.name then already_added = true break end
-                            end
-
-                            if already_added then imgui.PushStyleColor(imgui.Col.Text, Palette.text_secondary) end
-                            if imgui.Selectable(u8(disp) .. "##srcfb" .. i, false) then
-                                if not already_added then
-                                    table.insert(target_config, {
-                                        name = item.name,
-                                        model_id = item.model_id or item.index,
-                                        amount = item.max_amount or 1,
-                                        max_amount = item.max_amount,
-                                        price = 1000,
-                                        use_max = false
-                                    })
-                                    writeJsonToDisk(cfg_path, target_config)
-                                    if is_sell then qty_bufs_sell = {} cost_bufs_sell = {} else qty_bufs_buy = {} cost_bufs_buy = {} end
-                                end
-                            end
-                            if already_added then imgui.PopStyleColor() end
-                        end
-
-                        if last < total_f then imgui.Dummy(imgui.ImVec2(1, (total_f - last) * row_h)) end
-                    else
-                        imgui.TextColored(Palette.text_secondary, u8"Список пуст. Нажмите 'Обновить список'")
-                    end
-                end
-                imgui.EndChild()
-
-                imgui.NextColumn()
-                imgui.Text(is_sell and u8"Список для продажи:" or u8"Список для скупки:")
-                if is_sell then
-                    imgui.SameLine()
-                    if imgui.Button(u8"Добавить всё##addall", imgui.ImVec2(200, 36)) then
-                        for _, item in ipairs(source_items) do
-                            local already_added = false
-                            for _, v in ipairs(target_config) do
-                                if v.name == item.name then already_added = true break end
-                            end
-                            if not already_added then
-                                table.insert(target_config, {
-                                    name = item.name,
-                                    model_id = item.model_id or item.index,
-                                    amount = item.max_amount or 1,
-                                    max_amount = item.max_amount,
-                                    price = 1000,
-                                    use_max = false
-                                })
-                            end
-                        end
-                        writeJsonToDisk(cfg_path, target_config)
-                        qty_bufs_sell = {} cost_bufs_sell = {}
-                    end
-                end
-                imgui.SameLine()
-                if imgui.Button(u8"Очистить всё##clearall", imgui.ImVec2(200, 36)) then
-                    for k in pairs(target_config) do target_config[k] = nil end
-                    writeJsonToDisk(cfg_path, target_config)
-                    if is_sell then qty_bufs_sell = {} cost_bufs_sell = {} else qty_bufs_buy = {} cost_bufs_buy = {} end
-                end
-                local right_child_id = is_sell and "RightListFB_sell" or "RightListFB_buy"
-                local avail_r = imgui.GetContentRegionAvail()
-                local right_child_w = math.max(740, avail_r.x - 8)
-                if imgui.BeginChild(right_child_id, imgui.ImVec2(right_child_w, list_area_h), true) then
-                    local wheel_r = imgui.GetIO().MouseWheel
-                    if wheel_r ~= 0 and imgui.IsWindowHovered() then imgui.SetScrollY(imgui.GetScrollY() - wheel_r * 45) end
-                    local mp_r = imgui.GetIO().MousePos
-                    if imgui.IsMouseDown(0) and (imgui.IsWindowHovered() or drag_scroll.right_down) then
-                        if drag_scroll.right_down then
-                            imgui.SetScrollY(imgui.GetScrollY() - (mp_r.y - drag_scroll.right_y))
-                        end
-                        drag_scroll.right_down = true
-                        drag_scroll.right_y = mp_r.y
-                    else
-                        drag_scroll.right_down = false
-                    end
-                    local tsearch = toLowerRu(u8:decode(ffi.string(target_search_buf)))
-                    local remove_idx = nil
-                    local amt_bufs = is_sell and qty_bufs_sell or qty_bufs_buy
-                    local price_bufs = is_sell and cost_bufs_sell or cost_bufs_buy
-
-                    local content_w = imgui.GetContentRegionAvail().x
-                    local BTN_W, AMT_W, PRICE_W, M_W = 44, 80, 160, 40
-                    local GAP, RIGHT_MARGIN = 16, 24
-                    local COL_BTN_X   = content_w - RIGHT_MARGIN - BTN_W
-                    local COL_UNIT2_X = COL_BTN_X - GAP - 34
-                    local COL_PRICE_X = COL_UNIT2_X - GAP - PRICE_W
-                    local COL_UNIT1_X = COL_PRICE_X - GAP - 30
-                    local COL_AMT_X   = COL_UNIT1_X - GAP - AMT_W
-                    local COL_M_X     = is_sell and (COL_AMT_X - GAP - M_W) or COL_AMT_X
-                    local COL_NAME_W  = math.max(180, COL_M_X - GAP)
-
-
-                    local function fitRowName(raw_name)
-                        local full_u8 = u8(raw_name)
-                        if imgui.CalcTextSize(full_u8).x <= COL_NAME_W then return full_u8 end
-                        local cut = #raw_name
-                        local result = full_u8
-                        while cut > 0 do
-                            cut = cut - 1
-                            local candidate_u8 = u8(raw_name:sub(1, cut) .. "...")
-                            if imgui.CalcTextSize(candidate_u8).x <= COL_NAME_W then
-                                result = candidate_u8
-                                break
-                            end
-                        end
-                        return result
-                    end
-
-                    if is_sell then
-                        imgui.SetCursorPosX(COL_M_X)
-                        imgui.TextColored(Palette.text_secondary, u8"")
-                    end
-                    imgui.SetCursorPosX(COL_AMT_X)
-                    imgui.TextColored(Palette.text_secondary, u8"Кол-во")
-                    imgui.SameLine(COL_PRICE_X)
-                    imgui.TextColored(Palette.text_secondary, u8"Цена")
-                    imgui.Separator()
-
-                    for i, item in ipairs(target_config) do
-                        if tsearch == "" or toLowerRu(item.name):find(tsearch, 1, true) then
-                            local row_id = "fbrow" .. tostring(is_sell) .. i
-
-                            imgui.Text(fitRowName(string.format("%d. %s", i, item.name)))
-
-                            if is_sell then
-                                imgui.SameLine(COL_M_X)
-                                local m_on = item.use_max == true
-                                if m_on then imgui.PushStyleColor(imgui.Col.Button, Palette.accent_success) end
-                                if imgui.Button(u8"M##max" .. row_id, imgui.ImVec2(M_W, 40)) then
-                                    item.use_max = not m_on
-                                    writeJsonToDisk(cfg_path, target_config)
-                                end
-                                if m_on then imgui.PopStyleColor() end
-                            end
-
-                            if not amt_bufs[i] then amt_bufs[i] = ffi.new('char[16]', tostring(item.amount or 1)) end
-                            imgui.SameLine(COL_AMT_X)
-                            imgui.PushItemWidth(AMT_W)
-                            if imgui.InputText("##amt" .. row_id, amt_bufs[i], 16, imgui.InputTextFlags.CharsDecimal) then
-                                item.amount = tonumber(ffi.string(amt_bufs[i])) or item.amount
-                                writeJsonToDisk(cfg_path, target_config)
-                            end
-                            imgui.PopItemWidth()
-                            imgui.SameLine(COL_UNIT1_X)
-                            imgui.Text(u8"шт")
-
-                            if not price_bufs[i] then price_bufs[i] = ffi.new('char[16]', tostring(item.price or 0)) end
-                            imgui.SameLine(COL_PRICE_X)
-                            imgui.PushItemWidth(PRICE_W)
-                            if imgui.InputText("##price" .. row_id, price_bufs[i], 16, imgui.InputTextFlags.CharsDecimal) then
-                                item.price = tonumber(ffi.string(price_bufs[i])) or item.price
-                                writeJsonToDisk(cfg_path, target_config)
-                            end
-                            imgui.PopItemWidth()
-                            imgui.SameLine(COL_UNIT2_X)
-                            imgui.Text(u8"руб")
-
-                            imgui.SameLine(COL_BTN_X)
-                            if imgui.Button(u8"X##rm" .. row_id, imgui.ImVec2(BTN_W, 40)) then
-                                remove_idx = i
-                            end
-                            imgui.Separator()
-                        end
-                    end
-                    if remove_idx then
-                        table.remove(target_config, remove_idx)
-                        if is_sell then qty_bufs_sell = {} cost_bufs_sell = {} else qty_bufs_buy = {} cost_bufs_buy = {} end
-                        writeJsonToDisk(cfg_path, target_config)
-                    end
-                    if #target_config == 0 then
-                        imgui.TextColored(Palette.text_secondary, u8"Список пуст. Добавьте товары из левого списка")
-                    end
-                end
-                imgui.EndChild()
-                imgui.Columns(1)
-
+            elseif current_tab == 5 then
+                CM.drawHistory(window_width)
             elseif current_tab == 3 then
                 local settings_child_h = imgui.GetContentRegionAvail().y - 60
                 if settings_child_h < 100 then settings_child_h = 100 end
@@ -1413,6 +2231,15 @@ imgui.OnFrame(
                 imgui.PushStyleVarVec2(imgui.StyleVar.ItemSpacing, imgui.ImVec2(10.0, 15.0))
                 imgui.Spacing()
 
+                CM.priceSettings()
+                imgui.TextColored(Palette.accent_primary,u8"Инвентарь и копирование")
+                local hideInventory=imgui.new.bool(Prefs.hide_inventory)
+                if imgui.Checkbox(u8"Скрывать инвентарь при сканировании и выставлении",hideInventory)then Prefs.hide_inventory=hideInventory[0];writeJsonToDisk(FILE_SETTINGS,Prefs)end
+                if imgui.Button(u8(CM.copy.armed and"Отменить копирование лавки"or"Скопировать следующую лавку"),imgui.ImVec2(650,CM.touch(76)))then
+                    if CM.copy.armed then CM.copy.armed=false;CM.copy.stage='idle'else CM.armCopy()end
+                end
+                imgui.TextWrapped(u8"Включите копирование, откройте нужную лавку. Затем выберите продажу или скупку и задайте название конфига.")
+                imgui.Separator()
                 imgui.TextColored(Palette.accent_primary, u8"Автоматизация имени")
                 if imgui.Checkbox(u8"Авто-выставление названия лавки##fbautoname", b_auto_name) then
                     Prefs.auto_name = b_auto_name[0]
@@ -1520,25 +2347,6 @@ imgui.OnFrame(
 
             end
 
-            imgui.Separator()
-            imgui.TextColored(imgui.ImVec4(0.90, 0.10, 0.10, 1.0), "By ")
-            imgui.SameLine(nil, 0)
-            imgui.TextColored(imgui.ImVec4(0.00, 1.00, 1.00, 1.0), "Edward")
-
-            if current_tab == 1 or current_tab == 2 then
-                local is_sell_footer = (current_tab == 1)
-                local target_footer = is_sell_footer and sell_cfg or buy_cfg
-                local total = 0
-                for _, v in ipairs(target_footer) do
-                    total = total + (tonumber(v.price) or 0) * (tonumber(v.amount) or 0)
-                end
-                local footer_text = string.format(is_sell_footer and "Общая сумма продажи: %s руб" or "Общая сумма скупки: %s руб", formatCash(total))
-                local ftw = imgui.CalcTextSize(u8(footer_text)).x
-                imgui.SameLine()
-                imgui.SetCursorPosX(window_width - ftw - 10)
-                imgui.TextColored(is_sell_footer and Palette.accent_success or Palette.accent_primary, u8(footer_text))
-            end
-
             imgui.PopFont()
         end
         imgui.End()
@@ -1546,6 +2354,9 @@ imgui.OnFrame(
         imgui.PopStyleVar()
 
         if buy_config_modal_open[0] and menu_open[0] then
+            local profileTarget=CM.profileKind=='sell'and sell_cfg or buy_cfg
+            local profiles=CM.profileKind=='sell'and CM.sellProfiles or buy_profiles
+            local profilesPath=CM.profileKind=='sell'and(ROOT_DIR..'cm_sell_profiles.json')or FILE_BUY_PROFILES
             local modal_w = math.min(sw * 0.55, 700)
             local modal_h = math.min(sh * 0.75, 680)
             if CM_ConfigCenterX == nil then CM_ConfigCenterX, CM_ConfigCenterY = sw / 2, sh / 2 end
@@ -1574,7 +2385,7 @@ imgui.OnFrame(
                     buy_config_modal_open[0] = false
                     ffi.fill(buy_profile_name_buf, ffi.sizeof(buy_profile_name_buf))
                 end
-                local modal_title = u8"Конфиги скупки"
+                local modal_title = u8(CM.profileKind=='sell'and'Конфиги продажи'or'Конфиги скупки')
                 local modal_title_w = imgui.CalcTextSize(modal_title).x
                 imgui.SetCursorPosX((modal_win_w - modal_title_w) / 2)
                 imgui.SetCursorPosY(10)
@@ -1583,7 +2394,7 @@ imgui.OnFrame(
                 imgui.Separator()
                 imgui.Spacing()
 
-                imgui.TextColored(Palette.accent_primary, u8"Сохранить текущий список скупки как:")
+                imgui.TextColored(Palette.accent_primary, u8"Сохранить текущий список как:")
                 imgui.PushItemWidth(-140)
                 imgui.InputTextWithHint("##newprofilename", u8"Название нового профиля...", buy_profile_name_buf, 64)
                 imgui.PopItemWidth()
@@ -1591,10 +2402,10 @@ imgui.OnFrame(
                 if imgui.Button(u8"Сохранить", imgui.ImVec2(120, 40)) then
                     local pname = ffi.string(buy_profile_name_buf)
                     if pname ~= "" then
-                        local ok, copy = pcall(cjson.decode, cjson.encode(buy_cfg))
+                        local ok, copy = pcall(cjson.decode, cjson.encode(profileTarget))
                         if ok then
-                            buy_profiles[pname] = copy
-                            writeJsonToDisk(FILE_BUY_PROFILES, buy_profiles)
+                            profiles[pname] = copy
+                            writeJsonToDisk(profilesPath, profiles)
                             selected_buy_profile = pname
                             sampAddChatMessage("{FF0000}| {FFFF00} Central Market {FFFFFF}Профиль сохранён: " .. u8:decode(pname), -1)
                         end
@@ -1608,7 +2419,7 @@ imgui.OnFrame(
                 imgui.Spacing()
 
                 local profile_names = {}
-                for name in pairs(buy_profiles) do table.insert(profile_names, name) end
+                for name in pairs(profiles) do table.insert(profile_names, name) end
                 table.sort(profile_names)
 
                 imgui.BeginChild("##BuyProfilesList", imgui.ImVec2(-1, -60), true)
@@ -1629,14 +2440,14 @@ imgui.OnFrame(
 
                 local modal_btn_w = (imgui.GetContentRegionAvail().x - 10) / 2
                 if imgui.Button(u8"Загрузить##loadprofile", imgui.ImVec2(modal_btn_w, 44)) then
-                    if selected_buy_profile and buy_profiles[selected_buy_profile] then
-                        local ok, copy = pcall(cjson.decode, cjson.encode(buy_profiles[selected_buy_profile]))
+                    if selected_buy_profile and profiles[selected_buy_profile] then
+                        local ok, copy = pcall(cjson.decode, cjson.encode(profiles[selected_buy_profile]))
                         if ok and type(copy) == "table" then
-                            for k in pairs(buy_cfg) do buy_cfg[k] = nil end
-                            for i, v in ipairs(copy) do buy_cfg[i] = v end
-                            writeJsonToDisk(FILE_CFG_BUY, buy_cfg)
-                            qty_bufs_buy = {}
-                            cost_bufs_buy = {}
+                            for k in pairs(profileTarget) do profileTarget[k] = nil end
+                            for i, v in ipairs(copy) do profileTarget[i] = v end
+                            writeJsonToDisk(CM.profileKind=='sell'and FILE_CFG_SELL or FILE_CFG_BUY, profileTarget)
+                            qty_bufs_buy = {};qty_bufs_sell={}
+                            cost_bufs_buy = {};cost_bufs_sell={}
                             sampAddChatMessage("{FF0000}| {FFFF00} Central Market {FFFFFF}Профиль загружен: " .. u8:decode(selected_buy_profile), -1)
                         end
                     end
@@ -1644,8 +2455,8 @@ imgui.OnFrame(
                 imgui.SameLine()
                 if imgui.Button(u8"Удалить##delprofile", imgui.ImVec2(modal_btn_w, 44)) then
                     if selected_buy_profile then
-                        buy_profiles[selected_buy_profile] = nil
-                        writeJsonToDisk(FILE_BUY_PROFILES, buy_profiles)
+                        profiles[selected_buy_profile] = nil
+                        writeJsonToDisk(profilesPath, profiles)
                         selected_buy_profile = nil
                     end
                 end
@@ -1657,9 +2468,12 @@ imgui.OnFrame(
     end
 )
 
+imgui.OnFrame(function()return menu_open[0]and(CM.copy.stage=='choose'or CM.copy.stage=='name')end,function()CM.copyDialog()end)
+
 function ToggleMenu()
     menu_open[0] = not menu_open[0]
     if menu_open[0] then
+        if CM.inventory and CM.inventory.count>0 then stock_items=CM.inventoryRows();list_cache_sell.query=nil end
         sampAddChatMessage("{FF0000}| {FFFF00} Central Market {FFFFFF}Меню открыто!", -1)
     end
 end
@@ -1785,6 +2599,8 @@ imgui.OnFrame(
 )
 
 function main()
+    CM.initialize()
+    lua_thread.create(function()CM.loadHistory()end)
     while not isSampAvailable() do wait(100) end
     
     lua_thread.create(function()
@@ -1793,9 +2609,9 @@ function main()
             wait(150)
             if RunState.selling.active then
                 if RunState.selling.stage == 'waiting_cef_data' then
-                    if wait_start == 0 then wait_start = os.clock() end
+                    if wait_start == 0 then wait_start = CM.now() end
                     
-                    local now = os.clock()
+                    local now = CM.now()
                     if RunState.selling.last_packet_time > 0 and (now - RunState.selling.last_packet_time > 0.5) then
                         RunState.selling.stage = 'running'
                         wait_start = 0
@@ -1821,8 +2637,12 @@ function main()
 
     while true do
         wait(0)
-        
-
+        CM.flushHistory()
+        CM.historyIndexStep()
+        CM.pollDOM()
+        CM.stepHide()
+        CM.stepCopy()
+        CM.watchdog()
         if menu_open[0] ~= prev_menu_open then
             prev_menu_open = menu_open[0]
             animateMenuFade(menu_open[0])
@@ -1999,18 +2819,19 @@ function toLowerRu(str)
 end
 
 function formatCash(amount)
-    local left, num, right = string.match(tostring(amount), '^([^%d]*%d)(%d*)(.-)$')
-    return left .. (num:reverse():gsub('(%d%d%d)', '%1.'):reverse()) .. right
+    return CM.money(amount)
 end
 
 function processSellingCoroutine()
-    sampAddChatMessage("{FF0000}| {FFFF00} Central Market {FFFFFF}Активных слотов в лавке: " .. #RunState.selling.available_items .. ". Ищем совпадения...", -1)
+    local selling=RunState.selling
+    sampAddChatMessage("{FF0000}| {FFFF00} Central Market {FFFFFF}Активных слотов в лавке: " .. #selling.available_items .. ". Ищем совпадения...", -1)
     wait(1000) 
     
     local items_exhibited = 0
+    local usedSlots = {}
     
-    for i, config_item in ipairs(sell_cfg) do
-        if not RunState.selling.active then 
+    for i, config_item in ipairs(selling.config or sell_cfg) do
+        if not selling.active then 
             sampAddChatMessage("{FF0000}| {FFFF00} Central Market {FFFFFF}Выставление принудительно остановлено!", -1)
             break 
         end
@@ -2029,8 +2850,8 @@ function processSellingCoroutine()
         
         local matched_slots = {}
         if target_model_id then
-            for _, available in ipairs(RunState.selling.available_items) do
-                if available.model_id == target_model_id then
+            for _, available in ipairs(selling.available_items) do
+                if available.model_id == target_model_id and not usedSlots[available.slot] and not CM.blocked(available) and CM.sameVariant(config_item,available) then
                     table.insert(matched_slots, available)
                     if not config_item.use_max then break end
                 end
@@ -2039,27 +2860,32 @@ function processSellingCoroutine()
         
         if #matched_slots > 0 then
             for _, match in ipairs(matched_slots) do
-                if not RunState.selling.active then break end
+                if not selling.active then break end
                 
-                RunState.selling.current_idx = i
-                RunState.selling.current_item = config_item
-                RunState.selling.stage = 'waiting_input'
+                selling.current_idx = i
+                local live={};for key,value in pairs(config_item)do live[key]=value end
+                live.amount=math.min(math.max(1,tonumber(config_item.amount)or 1),match.amount)
+                live.max_amount=match.amount
+                selling.current_item = live
+                selling.stage = 'waiting_input'
                 
                 sampAddChatMessage(string.format("{FF0000}| {FFFF00} Central Market {FFFFFF}Выставляем: %s (Слот: %d)", display_name, match.slot), -1)
                 
+                usedSlots[match.slot]=true
                 sendMobileCEFClick(match.slot, match.model_id, match.amount)
                 
                 local wait_time = 0
-                while RunState.selling.stage == 'waiting_input' and RunState.selling.active do
+                while selling.stage == 'waiting_input' and selling.active do
                     wait(100)
                     wait_time = wait_time + 100
                     if wait_time > 9000 then 
                         sampAddChatMessage("{FF0000}| {FFFF00} Central Market {FFFFFF}Таймаут окна ввода цены для: " .. display_name, -1)
-                        break 
+                        CM.fail(selling, 'Продажа: не открылось окно цены для '..display_name..'. Проверьте слот и повторите действие.')
+                        return
                     end
                 end
                 
-                if RunState.selling.stage == 'next_item' then
+                if selling.stage == 'next_item' then
                     items_exhibited = items_exhibited + 1
                     wait(Prefs.cef_delay or 1200)
                 end
@@ -2069,13 +2895,13 @@ function processSellingCoroutine()
         end
     end
     
-    if RunState.selling.active then
-        RunState.selling.stage = 'closing'
+    if selling.active then
+        selling.stage = 'closing'
         sampAddChatMessage("{FF0000}| {FFFF00} Central Market {FFFFFF}Закрытие меню лавки...", -1)
         
         sendMobileCEFClose()
         local wait_close = 0
-        while RunState.selling.active and wait_close < 3000 do
+        while selling.active and wait_close < 3000 do
             wait(100)
             wait_close = wait_close + 100
         end
@@ -2096,6 +2922,7 @@ function sendMobileCEFClose()
     return PK.sendCommand('inventoryClose')
 end
 function startInventoryScan()
+    CM.inventoryRevision=(CM.inventoryRevision or 0)+1
     if RunState.inventory_scan.active then return end
     stock_items = {}
     RunState.inventory_scan.active = true
@@ -2103,13 +2930,18 @@ function startInventoryScan()
     RunState.inventory_scan.has_received_data = false
     RunState.inventory_scan.last_packet_time = 0
     RunState.inventory_scan.current_dialog_id = nil
+    RunState.inventory_scan.seenSlots={}
+    RunState.inventory_scan.seenCount=0
+    RunState.inventory_scan.expectedSlots=nil
+    RunState.inventory_scan.complete=false
+    RunState.inventory_scan.domComplete=false
     sampAddChatMessage("{FF0000}| {FFFF00} Central Market {FFFFFF}Открываю инвентарь для сканирования...", -1)
     menu_open[0] = false
     lua_thread.create(function()
         if PK.invOpen then
             sendMobileCEFClose()
-            local close_started = os.clock()
-            while PK.invOpen and os.clock() - close_started < 3 do wait(50) end
+            local close_started = CM.now()
+            while PK.invOpen and CM.now() - close_started < 3 do wait(50) end
             if PK.invOpen then
                 RunState.inventory_scan.active = false
                 menu_open[0] = true
@@ -2117,19 +2949,24 @@ function startInventoryScan()
                 return
             end
         end
-        sampSendChat("/invent")
-        local start_time = os.clock()
+        local hidden,hideError=CM.prepareHide(RunState.inventory_scan)
+        if not hidden then CM.fail(RunState.inventory_scan,hideError);return end
+        CM.issuingInventory=true;local opened,openError=pcall(sampSendChat,"/invent");CM.issuingInventory=false
+        if not opened then CM.fail(RunState.inventory_scan,tostring(openError));return end
+        local ready,why=CM.beginDOM()
+        if not ready then CM.fail(RunState.inventory_scan,why);return end
+        local start_time = CM.now()
         while RunState.inventory_scan.active do
             wait(150)
-            local now = os.clock()
+            local now = CM.now()
             if RunState.inventory_scan.stage == "parsing" and RunState.inventory_scan.has_received_data then
-                if (now - RunState.inventory_scan.last_packet_time > 1.0) then
+                if RunState.inventory_scan.domComplete and (RunState.inventory_scan.complete or not RunState.inventory_scan.expectedSlots)then
                     finishInventoryScan()
                     break
                 end
             end
-            if now - start_time > 30.0 and not RunState.inventory_scan.has_received_data then
-                sampAddChatMessage("{FF0000}| {FFFF00} Central Market {FFFFFF}Ошибка: Таймаут. Вы не открыли инвентарь.", -1)
+            if now - start_time > 30.0 then
+                sampAddChatMessage("{FF0000}| {FFFF00} Central Market {FFFFFF}Инвентарь: сканирование не завершилось за 30 секунд. Повторите обновление.", -1)
                 RunState.inventory_scan.active = false
                 menu_open[0] = true
                 break
@@ -2140,7 +2977,8 @@ end
 
 function finishInventoryScan()
     RunState.inventory_scan.active = false
-    
+    CM.stopDOM()
+    stock_items=CM.inventoryRows()
     sendMobileCEFClose()
     
     if RunState.inventory_scan.current_dialog_id then
@@ -2148,6 +2986,10 @@ function finishInventoryScan()
         RunState.inventory_scan.current_dialog_id = nil
     end
     
+    local occupied={}
+    for _,it in ipairs(stock_items)do if it.model_id and (not it.amount or it.amount>0)then occupied[#occupied+1]=it end end
+    stock_items=occupied
+    CM.inventoryRevision=(CM.inventoryRevision or 0)+1
     table.sort(stock_items, function(a, b) return (a.slot or 0) < (b.slot or 0) end)
     
     writeJsonToDisk(FILE_INVENTORY, stock_items)
@@ -2155,70 +2997,58 @@ function finishInventoryScan()
     
     sampAddChatMessage("{FF0000}| {FFFF00} Central Market {FFFFFF}Инвентарь считан: " .. #stock_items .. " слотов.", -1)
     
+    local stats=CM.inventoryStats()
+    if stats.quantityUnknown>0 then
+        sampAddChatMessage('{FF0000}| {FFFF00}Central Market {FFFFFF}Количество не получено для '..stats.quantityUnknown..' слотов. Не удалось прочитать эти слоты из интерфейса. Очистите поиск в инвентаре и повторите обновление. {FF0000}By {00FFFF}Edward',-1)
+    end
     menu_open[0] = true
 end
 
-function parseMobileCEF(msgId, json_str)
-    local ok, data = pcall(cjson.decode, json_str)
-    if not ok or type(data) ~= "table" or type(data.items) ~= "table" then return end
-
-    if RunState.selling.active and RunState.selling.stage == 'waiting_cef_data' and msgId == 52 then
-        local received_valid_items = false
-        
-        for _, item in ipairs(data.items) do
-            if tonumber(item.available) == 1 and item.item then
-                table.insert(RunState.selling.available_items, {
-                    slot = tonumber(item.slot),
-                    model_id = tonumber(item.item),
-                    amount = tonumber(item.amount) or 1
-                })
-                received_valid_items = true
+function parseMobileCEF(msgId,json_str,action)
+    local ok,data=pcall(cjson.decode,json_str)
+    if not ok or type(data)~='table'or type(data.items)~='table'then return end
+    local inventory=RunState.inventory_scan;local sale=RunState.selling
+    local isPlayerInventory=tonumber(data.type)==1
+    local selling=sale.active and sale.stage=='waiting_cef_data'and msgId==52
+    if not isPlayerInventory and not selling then return end
+    if isPlayerInventory then
+        CM.updateInventory(data,action)
+        if inventory.active then
+            inventory.seenSlots=inventory.seenSlots or {};inventory.seenCount=inventory.seenCount or 0
+            for _,raw in pairs(data.items)do
+                local slot=type(raw)=='table'and tonumber(raw.slot)
+                if slot and slot>=0 and slot<16384 and slot%1==0 and not inventory.seenSlots[slot]then inventory.seenSlots[slot]=true;inventory.seenCount=inventory.seenCount+1 end
             end
-        end
-        
-        if received_valid_items or RunState.selling.last_packet_time == 0 then
-            RunState.selling.last_packet_time = os.clock()
-        end
+            local max=CM.inventory and CM.inventory.maxSlots
+            if max then inventory.expectedSlots=max end
+            inventory.complete=inventory.expectedSlots and inventory.seenCount>=inventory.expectedSlots or false
+            inventory.stage='parsing';inventory.last_packet_time=CM.now();inventory.has_received_data=true
+            stock_items=CM.inventoryRows()
+        elseif menu_open[0]and not selling then stock_items=CM.inventoryRows()end
     end
-
-    if RunState.inventory_scan.active and (RunState.inventory_scan.stage == "parsing" or RunState.inventory_scan.stage == "waiting_user") and (msgId == 52 or msgId == 64 or msgId == 67) then
-        if RunState.inventory_scan.stage == "waiting_user" then RunState.inventory_scan.stage = "parsing" end
-        RunState.inventory_scan.last_packet_time = os.clock()
-        RunState.inventory_scan.has_received_data = true
-
-        if tonumber(data.type) == 1 then
-            for _, item in ipairs(data.items) do
-                if tonumber(item.available) == 1 and item.item and tonumber(item.is_use) ~= 1 then
-                    local m_id = tonumber(item.item)
-                    local name = name_lookup[tostring(m_id)]
-                    
-                    if name then
-                        local exists = false
-                        for _, v in ipairs(stock_items) do
-                            if v.slot == tonumber(item.slot) and v.model_id == m_id then 
-                                exists = true 
-                                break 
-                            end
-                        end
-                        
-                        if not exists then
-                            table.insert(stock_items, {
-                                name = name, 
-                                amount = tonumber(item.amount) or 1, 
-                                model_id = m_id,
-                                slot = tonumber(item.slot),
-                                max_amount = tonumber(item.amount) or 1
-                            })
-                        end
-                    end
-                end
+    if selling then
+        local bySlot={};for i,it in ipairs(sale.available_items)do bySlot[it.slot]=i end
+        for _,raw in pairs(data.items)do
+            local slot=tonumber(raw.slot);local id=tonumber(raw.item)
+            if slot then
+                local index=bySlot[slot]
+                if id and id>0 then
+                    local merged={};local previous=CM.inventory and CM.inventory.slots[slot]
+                    if previous and tonumber(previous.item)==id then for k,v in pairs(previous)do merged[k]=v end end
+                    for k,v in pairs(raw)do merged[k]=v end
+                    local name=name_lookup[tostring(id)]or(CM.meta[id]and CM.meta[id].name)or('Предмет #'..id)
+                    local row=CM.row(merged,name)
+                    if index then sale.available_items[index]=row else sale.available_items[#sale.available_items+1]=row;bySlot[slot]=#sale.available_items end
+                elseif index then sale.available_items[index].amount=0;sale.available_items[index].available=0 end
             end
         end
+        sale.last_packet_time=CM.now()
     end
 end
 
 function processBuyingPage(dialog_text, dialog_id)
     RunState.buying_scan.current_dialog_id = dialog_id
+    RunState.buying_scan.progress=(RunState.buying_scan.progress or 0)+1
 
     local next_page_idx = -1
     local current_idx = 0
@@ -2247,7 +3077,8 @@ function processBuyingPage(dialog_text, dialog_id)
                 
                 table.insert(RunState.buying_scan.all_items, { 
                     name = normalizeItemLabel(name), 
-                    index = tonumber(item_id) 
+                    index = tonumber(item_id),
+                    accessory = raw_name:match('^Аксессуар%s')~=nil
                 })
             end
         end
@@ -2276,6 +3107,7 @@ function finishBuyingScan()
     
     catalog_items = unique_items
     writeJsonToDisk(FILE_CATALOG, catalog_items)
+    CM.history.indexReady=false;CM.history.indexSource=nil;CM.history.indexKey=nil;CM.history.index={}
     writeJsonToDisk(FILE_NAMES, name_lookup)
     
     sampAddChatMessage('{FF0000}| {FFFF00} Central Market {FFFFFF}База товаров обновлена: ' .. #catalog_items .. ' шт.', -1)
@@ -2288,10 +3120,10 @@ function finishBuyingScan()
     RunState.buying_scan.stage = 'closing'
     
     lua_thread.create(function()
-        local start = os.clock()
+        local start = CM.now()
         while RunState.buying_scan.active and RunState.buying_scan.stage == 'closing' do
             wait(100)
-            if os.clock() - start > 1.5 then
+            if CM.now() - start > 1.5 then
                 RunState.buying_scan.active = false
                 menu_open[0] = true
                 break
@@ -2308,10 +3140,10 @@ function stopBuyingScan()
     
     RunState.buying_scan.stage = 'closing'
     lua_thread.create(function()
-        local start = os.clock()
+        local start = CM.now()
         while RunState.buying_scan.active and RunState.buying_scan.stage == 'closing' do
             wait(100)
-            if os.clock() - start > 1.5 then
+            if CM.now() - start > 1.5 then
                 RunState.buying_scan.active = false
                 break
             end
@@ -2320,9 +3152,11 @@ function stopBuyingScan()
 end
 
 function watchShopProximity(state_getter, timeout_ms)
+    local expected=state_getter()
     lua_thread.create(function()
         wait(timeout_ms or 6000)
         local st = state_getter()
+        if st~=expected then return end
         if st.active and st.stage == 'waiting_dialog' then
             st.active = false
             menu_open[0] = true
@@ -2388,3 +3222,31 @@ function getTplBuf(idx, text)
     return tpl_bufs[idx]
 end
 
+
+function onScriptTerminate(script, quit)
+    if script ~= thisScript() then return end
+    CM.flushHistory(true)
+    CM.stopDOM()
+    CM.releaseHide(PK.invOpen)
+    if CM.bridge then CM.bridge.close();CM.bridge=nil end
+    if CM.archive then pcall(function() CM.archive:close() end);CM.archive=nil end
+    for _,entry in pairs(CM.textures) do pcall(imgui.ReleaseTexture,entry.handle) end
+    CM.textures={}
+end
+
+function events.onServerMessage(color,text)
+    CM.recordTrade(text)
+end
+
+function events.onInitGame()
+    CM.releaseHide(false)
+    CM.copy.armed=false;CM.copy.stage='idle'
+    CM.stopDOM()
+    CM.resetInventory()
+end
+
+function events.onSendCommand(command)
+    if CM.hide and not CM.issuingInventory and tostring(command):lower():match('^/?invent%s*$')then
+        CM.hide.owner.active=false;CM.stopDOM();CM.releaseHide(true)
+    end
+end
