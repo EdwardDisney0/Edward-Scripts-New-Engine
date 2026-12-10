@@ -1,5 +1,5 @@
 script_name("Central Market")
-script_version("1.7")
+script_version("1.8")
 script_author("By Edward")
 
 require 'lib.moonloader'
@@ -795,6 +795,76 @@ function CM.color(item)
     if item.color_id~=nil then return math.max(0,math.floor(tonumber(item.color_id) or 0)) end
     return math.max(0,math.floor(tonumber(item.amount) or 0))
 end
+function CM.iconStamp(path,size)
+    local a=lfs.attributes(path)
+    return tostring(size)..'_'..tostring(a and a.modification or 0)
+end
+function CM.loadIconIndex(file,path)
+    local size=file:seek('end');if not size or size<22 then return false end
+    local n=math.min(size,65557);file:seek('set',size-n);local tail=file:read(n);local e
+    for j=#tail-21,1,-1 do
+        if tail:sub(j,j+3)=='PK\5\6'and j+21+CM.u16(tail,j+20)==#tail then e=j;break end
+    end
+    if not e then return false end
+    local stamp=CM.iconStamp(path,size)
+    local count,off,centralSize=CM.u16(tail,e+10),CM.u32(tail,e+16),CM.u32(tail,e+12)
+    if off+centralSize>size or count==65535 then return false end
+    local cached=readJsonFromDisk(ROOT_DIR..'cm_icon_index_v2.json')
+    if cached.schema==2 and cached.path==path and cached.stamp==stamp and cached.count==count and cached.offset==off and cached.centralSize==centralSize and type(cached.entries)=='table'then
+        local valid=true;local entries={};local checked=0
+        for key,v in pairs(cached.entries)do
+            if type(key)~='string'or type(v)~='table'or type(v[1])~='number'or type(v[2])~='number'or type(v[3])~='number'or type(v[4])~='number'or v[1]<0 or v[2]<0 or v[1]+v[2]+30>size then valid=false;break end
+            entries[key]={off=v[1],size=v[2],method=v[3],crc=v[4]}
+            checked=checked+1;if checked%128==0 then wait(0)end
+        end
+        if valid and checked==cached.icons then CM.entries=entries;CM.archiveStamp=stamp;CM.cacheIndexHit=true;return true end
+    end
+    local entries,serialized={},{};local icons=0;file:seek('set',off)
+    for i=1,count do
+        local h=file:read(46);if not h or #h<46 or h:sub(1,4)~='PK\1\2'then return false end
+        local nl,xl,cl=CM.u16(h,29),CM.u16(h,31),CM.u16(h,33)
+        local name=file:read(nl);if not name or #name~=nl then return false end
+        file:seek('cur',xl+cl)
+        local icon=name:match('^icons/48/(.+)$')
+        if icon then
+            local entry={off=CM.u32(h,43),size=CM.u32(h,21),method=CM.u16(h,11),crc=CM.u32(h,17)}
+            entries[icon]=entry;serialized[icon]={entry.off,entry.size,entry.method,entry.crc};icons=icons+1
+        end
+        if i%128==0 then wait(0)end
+    end
+    CM.entries=entries;CM.archiveStamp=stamp;CM.cacheIndexHit=false
+    writeJsonToDisk(ROOT_DIR..'cm_icon_index_v2.json',{schema=2,path=path,stamp=stamp,count=count,offset=off,centralSize=centralSize,icons=icons,entries=serialized})
+    return true
+end
+function CM.cachedIconPath(key,entry)
+    local dir=ROOT_DIR..'icons48_v2/'
+    return dir..key:gsub('[^%w%.%-_]','_')..'_'..string.format('%08x',entry.crc)..'_'..tostring(entry.size)..'.png'
+end
+function CM.validCachedIcon(path)
+    local a=lfs.attributes(path)
+    return a and a.mode=='file'and a.size>8
+end
+function CM.prepareIcon(key)
+    local ent=CM.entries[key]
+    if not ent or not CM.archive or ent.method~=0 or ent.size>=262144 then CM.requested[key]='failed';return false end
+    local path=CM.cachedIconPath(key,ent)
+    if CM.validCachedIcon(path)then CM.ready[key]={path=path};return true end
+    local old=ROOT_DIR..'icons48_'..CM.archiveStamp..'/'..key:gsub('[^%w%.%-_]','_')..'.png'
+    if CM.validCachedIcon(old)then
+        local f=io.open(old,'rb');local data=f and f:read('*a');if f then f:close()end
+        if data then local out=io.open(path,'wb');if out then local ok=out:write(data);out:close();if ok then CM.ready[key]={path=path};return true end end end
+    end
+    local ok,data=pcall(function()
+        CM.archive:seek('set',ent.off);local h=CM.archive:read(30)
+        if not h or #h~=30 or h:sub(1,4)~='PK\3\4'then error('invalid icon entry')end
+        CM.archive:seek('set',ent.off+30+CM.u16(h,27)+CM.u16(h,29))
+        local bytes=CM.archive:read(ent.size);if not bytes or #bytes~=ent.size then error('incomplete icon')end
+        return bytes
+    end)
+    if ok and CM.png({data=data,path=path})then CM.ready[key]={path=path}else CM.requested[key]='failed'end
+    return false
+end
+
 function CM.initialize()
     if CM.started then return end; CM.started=true
     lua_thread.create(function()
@@ -815,38 +885,21 @@ function CM.initialize()
         for _,path in ipairs(CM.paths('items.zip')) do
             local f=io.open(path,'rb')
             if f then
-                local size=f:seek('end'); local n=math.min(size,65557); f:seek('set',size-n); local tail=f:read(n); local e
-                for j=#tail-21,1,-1 do if tail:sub(j,j+3)=='PK\5\6' then e=j;break end end
-                if e then
-                    local count,off=CM.u16(tail,e+10),CM.u32(tail,e+16); f:seek('set',off)
-                    for i=1,count do
-                        local h=f:read(46);if not h or #h<46 or h:sub(1,4)~='PK\1\2' then break end
-                        local nl,xl,cl=CM.u16(h,29),CM.u16(h,31),CM.u16(h,33)
-                        local name=f:read(nl);f:seek('cur',xl+cl)
-                        local icon=name:match('^icons/48/(.+)$')
-                        if icon then CM.entries[icon]={off=CM.u32(h,43),size=CM.u32(h,21),method=CM.u16(h,11)} end
-                        if i%128==0 then wait(0) end
-                    end
-                    CM.archive=f;local attr=lfs.attributes(path);CM.archiveStamp=tostring(size)..'_'..tostring(attr and attr.modification or 0);CM.indexReady=true;break
-                end
+                if CM.loadIconIndex(f,path)then CM.archive=f;CM.indexReady=true;break end
                 f:close()
             end
         end
         CM.indexReady=true
         CM.metadataReady=true
-        local stamp=CM.archiveStamp or 'none'; local dir=ROOT_DIR..'icons48_'..stamp..'/'
+        local dir=ROOT_DIR..'icons48_v2/'
         pcall(lfs.mkdir,ROOT_DIR);pcall(lfs.mkdir,dir)
         while true do
             wait(25)
             if menu_open[0] and #CM.queue>0 and CM.now()-(CM.lastMotion or 0)>.22 then
-                local key=table.remove(CM.queue,1); local ent=CM.entries[key]
-                if ent and CM.archive and ent.method==0 and ent.size<262144 then
-                    local ok,data=pcall(function()
-                        CM.archive:seek('set',ent.off);local h=CM.archive:read(30)
-                        CM.archive:seek('set',ent.off+30+CM.u16(h,27)+CM.u16(h,29));return CM.archive:read(ent.size)
-                    end)
-                    if ok and data then local src={data=data,path=dir..key:gsub('[^%w%.%-_]','_')..'.png'};if CM.png(src) then CM.ready[key]={path=src.path} else CM.requested[key]='failed' end else CM.requested[key]='failed' end
-                else CM.requested[key]='failed' end
+                for i=1,8 do
+                    local key=table.remove(CM.queue,1);if not key then break end
+                    if not CM.prepareIcon(key)then break end
+                end
             end
         end
     end)
