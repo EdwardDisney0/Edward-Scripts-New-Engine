@@ -251,25 +251,21 @@ local shimmerEffect = 0.0
 
 local kladPointsActive  = false
 
-local kladPickups   = {}
 local kladDone      = {}
 local kladDoneCount = 0
-
-local function clearMarks()
-    for _, id in pairs(kladPickups) do pcall(removePickup, id) end
-    kladPickups = {}
-end
 
 local function resetCollected()
     kladDone, kladDoneCount = {}, 0
 end
 
 local function playerPos()
-    local ped = tonumber(PLAYER_PED)
+    local ped = tonumber(PLAYER_PED or playerPed)
     if not ped or ped ~= ped or ped <= 0 or ped == math.huge then return nil end
-    if type(doesCharExist) ~= 'function' or type(getCharCoordinates) ~= 'function' then return nil end
-    local checked, exists = pcall(doesCharExist, ped)
-    if not checked or not exists or exists == 0 then return nil end
+    if type(getCharCoordinates) ~= 'function' then return nil end
+    if type(doesCharExist) == 'function' then
+        local checked, exists = pcall(doesCharExist, ped)
+        if not checked or not exists or exists == 0 then return nil end
+    end
     local ok, x, y, z = pcall(getCharCoordinates, ped)
     if ok and type(x) == 'number' and type(y) == 'number' and type(z) == 'number'
         and x == x and y == y and z == z then return x, y, z end
@@ -284,46 +280,44 @@ local function checkCollectedPickups()
     if not px then return end
     for i, c in ipairs(KLAD_COORDS) do
         if not kladDone[i] then
-            local taken = false
-            local h = kladPickups[i]
-            if h then
-                local ok, res = pcall(hasPickupBeenCollected, h)
-                if ok and res then taken = true end
-            end
-            if not taken then
-                local dx, dy, dz = c[1] - px, c[2] - py, c[3] - pz
-                if dx * dx + dy * dy < 1.6 * 1.6 and math.abs(dz) < 3.5 then taken = true end
-            end
-            if taken then
+            local dx, dy, dz = c[1] - px, c[2] - py, c[3] - pz
+            if dx * dx + dy * dy < 1.6 * 1.6 and math.abs(dz) < 3.5 then
                 kladDone[i] = true
                 kladDoneCount = kladDoneCount + 1
-                if h then pcall(removePickup, h); kladPickups[i] = nil end
             end
         end
     end
 end
 
-local function spawnKladPickups(silent)
-    clearMarks()
-    local cnt = 0
-    for i, c in ipairs(KLAD_COORDS) do
-        if not kladDone[i] then
-            local ok, r1, r2 = pcall(createPickup, 19198, 22, c[1], c[2], c[3])
-            local handle = ok and ((type(r2) == 'number' and r2) or (type(r1) == 'number' and r1)) or nil
-            if handle then kladPickups[i] = handle end
-            cnt = cnt + 1
-        end
+local function enableKladMarkers()
+    if type(convert3DCoordsToScreenEx) ~= 'function' and type(convert3DCoordsToScreen) ~= 'function' then
+        chat("{FF0000}| {FFFFFF}Klad Helper: загрузчик не поддерживает отрисовку меток.", -1)
+        return
     end
     kladPointsActive = true
-    if not silent then
-        chat("{FF0000}| {FFFFFF}Klad Helper {FFFFFF}Метки созданы! {c0c0c0}(" .. cnt .. " шт.)", -1)
-    end
+    return true
 end
 
-local function removeKladPickups()
-    clearMarks()
-    kladPointsActive = false
-    chat("{FF0000}| {FFFFFF}Klad Helper {FFFFFF}Все метки убраны!", -1)
+local function projectKladMarker(x, y, z)
+    if type(convert3DCoordsToScreenEx) == 'function' then
+        local ok, a, b, c, d = pcall(convert3DCoordsToScreenEx, x, y, z)
+        if ok then
+            local sx, sy, depth = a, b, c
+            if type(a) == 'boolean' then
+                if not a then return end
+                sx, sy, depth = b, c, d
+            end
+            if type(depth) == 'number' and depth <= 0.0001 then return end
+            if type(sx) == 'number' and type(sy) == 'number' then return sx, sy end
+        end
+    end
+    if type(convert3DCoordsToScreen) == 'function' then
+        local ok, a, b, c = pcall(convert3DCoordsToScreen, x, y, z)
+        if ok then
+            if a == true and type(b) == 'number' and type(c) == 'number' then return b, c end
+            if type(a) == 'number' and type(b) == 'number' then return a, b end
+        end
+    end
 end
 
 local function loadFilter()
@@ -1643,14 +1637,20 @@ local function drawMap()
         TX(x + 80, 206, a[2], c4(clamp01(c[1] + .25), clamp01(c[2] + .25), clamp01(c[3] + .25), .85), F.s)
         if clicked then
             if i == 1 then
-                if not kladPointsActive then spawnKladPickups()
+                if not kladPointsActive then
+                    if enableKladMarkers() then
+                        chat("{FF0000}| {FFFFFF}Klad Helper {FFFFFF}Метки включены! {c0c0c0}(" .. (#KLAD_COORDS - kladDoneCount) .. " шт.)", -1)
+                    end
                 else chat("{FF0000}| {FFFFFF}Klad Helper {FFFFFF}Метки уже активны! Используй Перезагрузить.", -1) end
             elseif i == 2 then
-                resetCollected()
-                spawnKladPickups()
-                chat("{FF0000}| {FFFFFF}Klad Helper {FFFFFF}Метки перезагружены!", -1)
+                if enableKladMarkers() then
+                    resetCollected()
+                    chat("{FF0000}| {FFFFFF}Klad Helper {FFFFFF}Метки перезагружены!", -1)
+                end
             else
-                if kladPointsActive then removeKladPickups()
+                if kladPointsActive then
+                    kladPointsActive = false
+                    chat("{FF0000}| {FFFFFF}Klad Helper {FFFFFF}Все метки убраны!", -1)
                 else chat("{FF0000}| {FFFFFF}Klad Helper {FFFFFF}Нет активных меток для удаления.", -1) end
             end
         end
@@ -1813,10 +1813,38 @@ imgui.OnFrame(function() return showMainUI.v end,
     function(sub) sub.HideCursor = false; sub.LockPlayer = true end,
     function() drawMainFrame() end)
 
-addEventHandler('onScriptTerminate', function(scr)
-    local me = (script and script.this) or (thisScript and thisScript())
-    if scr == me then clearMarks() end
+local markerFrame = imgui.OnFrame(function()
+    return kladPointsActive and not showMainUI.v
+        and not (type(isPauseMenuActive) == 'function' and isPauseMenuActive())
+end, function(sub)
+    sub.HideCursor, sub.LockPlayer = true, false
+end, function()
+    local px, py, pz = playerPos()
+    if not px then return end
+    local sw, sh = getScreenResolution()
+    local radius = math.max(5, sh * 0.009)
+    local yellow = c4(1, 0.82, 0.15, 1)
+    local outline = c4(0.22, 0.15, 0.02, 0.95)
+    imgui.SetNextWindowPos(imgui.ImVec2(0, 0))
+    imgui.SetNextWindowSize(imgui.ImVec2(sw, sh))
+    -- Use the same transparent, input-free window flags as LavkaRadius Mobile.
+    local flags = require('bit').bor(197120, 1, 2, 4, 8, 16, 32, 128, 256, 4096, 8192)
+    imgui.Begin('##KladMarkers', nil, flags)
+    local dl = imgui.GetWindowDrawList()
+    for i, c in ipairs(KLAD_COORDS) do
+        local dx, dy, dz = c[1] - px, c[2] - py, c[3] - pz
+        if not kladDone[i] and dx * dx + dy * dy + dz * dz <= 60 * 60 then
+            local x, y = projectKladMarker(c[1], c[2], c[3] + 0.2)
+            if x and x >= radius and x <= sw - radius and y >= radius and y <= sh - radius then
+                local center = imgui.ImVec2(x, y)
+                dl:AddCircleFilled(center, radius, outline, 16)
+                dl:AddCircleFilled(center, radius * 0.72, yellow, 16)
+            end
+        end
+    end
+    imgui.End()
 end)
+markerFrame.HideCursor, markerFrame.LockPlayer = true, false
 
 local function stripColors(str) return (str:gsub("{%x%x%x%x%x%x}", "")) end
 
