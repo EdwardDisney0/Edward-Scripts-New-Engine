@@ -1,6 +1,6 @@
 script_name("Klad Helper")
 script_authors("Edward")
-script_version("1.2")
+script_version("1.3")
 
 local ev = require 'samp.events'
 local json = require 'dkjson'
@@ -250,7 +250,12 @@ local pulseEffect   = 0.0
 local shimmerEffect = 0.0
 
 local KLAD_PICKUP_MODEL = 19197
-local KLAD_PICKUP_TYPE = 22
+local KLAD_PICKUP_TYPE = 1
+local CREATE_PICKUP_RPC, DESTROY_PICKUP_RPC = 95, 63
+local MAX_SAMP_PICKUP_ID = 4095
+local kladPickupIds = {}
+local serverPickupIds = {}
+local emulatingPickup = false
 local kladPointsActive = false
 local kladPickups = {}
 local pickupErrorShown = false
@@ -275,26 +280,74 @@ local function playerPos()
         and x == x and y == y and z == z then return x, y, z end
 end
 
+-- Feed the local SA-MP pickup handler so it resolves custom model IDs.
+local function emulatePickup(rpc, id, coords)
+    local ok, bs = pcall(raknetNewBitStream)
+    if not ok or not bs or bs == 0 then return false end
+    emulatingPickup = true
+    local delivered, accepted = pcall(function()
+        raknetBitStreamWriteInt32(bs, id)
+        if coords then
+            raknetBitStreamWriteInt32(bs, KLAD_PICKUP_MODEL)
+            raknetBitStreamWriteInt32(bs, KLAD_PICKUP_TYPE)
+            for axis = 1, 3 do raknetBitStreamWriteFloat(bs, coords[axis]) end
+        end
+        return raknetEmulRpcReceiveBitStream(rpc, bs)
+    end)
+    emulatingPickup = false
+    pcall(raknetDeleteBitStream, bs)
+    return delivered and accepted ~= false
+end
+
+local function createKladPickup(index, coords)
+    for id = MAX_SAMP_PICKUP_ID, 0, -1 do
+        if not kladPickupIds[id] and not serverPickupIds[id] then
+            local ok, handle = pcall(sampGetPickupHandleBySampId, id)
+            if not ok then return false end
+            if handle == nil or handle == false or handle == 0 or handle == -1 or handle == 4294967295 then
+                if not emulatePickup(CREATE_PICKUP_RPC, id, coords) then return false end
+                kladPickups[index], kladPickupIds[id] = id, index
+                return true
+            end
+        end
+    end
+    return false
+end
+
 local function removeKladPickup(index)
-    local handle = kladPickups[index]
-    if not handle then return end
-    local ok, removed = pcall(removePickup, handle)
-    if ok and removed ~= false then kladPickups[index] = nil end
+    local id = kladPickups[index]
+    if id and emulatePickup(DESTROY_PICKUP_RPC, id) then
+        kladPickups[index], kladPickupIds[id] = nil, nil
+    end
 end
 
 local function clearKladPickups()
     for index in pairs(kladPickups) do removeKladPickup(index) end
 end
 
-local function prepareKladPickupModel()
-    if type(hasModelLoaded) ~= 'function' or type(requestModel) ~= 'function'
-        or type(loadAllModelsNow) ~= 'function' then return end
-    pcall(function()
-        if not hasModelLoaded(KLAD_PICKUP_MODEL) then
-            requestModel(KLAD_PICKUP_MODEL)
-            loadAllModelsNow()
-        end
-    end)
+function ev.onCreatePickup(id)
+    if emulatingPickup then return end
+    local index = kladPickupIds[id]
+    if index then
+        removeKladPickup(index)
+        kladPickups[index], kladPickupIds[id] = nil, nil
+    end
+    serverPickupIds[id] = true
+end
+
+function ev.onDestroyPickup(id)
+    if emulatingPickup then return end
+    local index = kladPickupIds[id]
+    if index then kladPickups[index], kladPickupIds[id] = nil, nil end
+    serverPickupIds[id] = nil
+end
+
+function ev.onInitGame()
+    kladPickups, kladPickupIds, serverPickupIds = {}, {}, {}
+end
+
+function ev.onSendPickedUpPickup(id)
+    if kladPickupIds[id] then return false end
 end
 
 local nextPickupUpdate = 0
@@ -320,13 +373,7 @@ local function updateKladPickups()
         if kladDone[i] or distance > 85 * 85 then
             removeKladPickup(i)
         elseif not kladPickups[i] and distance <= 70 * 70 then
-            local ok, result, handle = pcall(createPickup, KLAD_PICKUP_MODEL, KLAD_PICKUP_TYPE, c[1], c[2], c[3])
-            if type(result) == 'number' and handle == nil then handle = result end
-            if ok and result ~= false and type(handle) == 'number' and handle > 0 then
-                kladPickups[i] = handle
-            else
-                failed = true
-            end
+            if not createKladPickup(i, c) then failed = true end
         end
     end
     if failed and not pickupErrorShown then
@@ -336,11 +383,15 @@ local function updateKladPickups()
 end
 
 local function enableKladMarkers()
-    if type(createPickup) ~= 'function' or type(removePickup) ~= 'function' then
-        chat("{FF0000}| {FFFFFF}Klad Helper: загрузчик не поддерживает локальные пикапы.", -1)
-        return
+    local required = { 'sampGetPickupHandleBySampId', 'raknetNewBitStream',
+        'raknetBitStreamWriteInt32', 'raknetBitStreamWriteFloat',
+        'raknetEmulRpcReceiveBitStream', 'raknetDeleteBitStream' }
+    for _, name in ipairs(required) do
+        if type(_G[name]) ~= 'function' then
+            chat("{FF0000}| {FFFFFF}Klad Helper: в загрузчике отсутствует " .. name .. ".", -1)
+            return
+        end
     end
-    prepareKladPickupModel()
     pickupErrorShown = false
     nextPickupUpdate = 0
     kladPointsActive = true
