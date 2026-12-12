@@ -1,5 +1,5 @@
 script_name("Central Market")
-script_version("1.9.2")
+script_version("1.9.9")
 script_author("By Edward")
 
 require 'lib.moonloader'
@@ -216,7 +216,94 @@ local b_show_float_button = imgui.new.bool(Prefs.show_float_button)
 local b_float_always_visible = imgui.new.bool(Prefs.float_btn_always_visible)
 local b_float_btn_move_mode = imgui.new.bool(false)
 
+-- Rodina item catalog: Q = quality label, S = stack count, N = single item.
+local labelKinds={}
+for kind,first,last in ([[
+S1:5 N6:6 S7:14 Q15:15 S16:22 N23:24 S25:25 N26:26 S27:27 Q28:102 N103:103 Q104:104
+S105:114 N115:132 S133:156 N157:162 S163:166 N167:167 S168:168 N169:169 S170:172 N173:175 S176:183 Q184:188
+N189:194 S195:195 N196:196 S197:197 N198:198 S199:212 Q213:220 Q222:232 S233:233 N234:620 S621:628 Q629:636
+N637:640 S641:644 N645:646 S647:647 N648:650 S651:660 Q661:673 S674:675 Q676:676 N677:677 S678:679 N680:686
+S687:687 N688:689 Q690:690 N691:692 S693:693 N694:712 Q713:715 N716:716 Q717:761 N762:762 S763:793 Q794:794
+N795:805 Q806:806 S807:807 Q808:809 N810:810 Q811:815 S816:821 N822:822 S823:823 N824:959 S960:964 Q965:981
+S982:986 Q987:991 N992:1014 S1015:1024 Q1025:1029 N1030:1088 S1089:1089 N1090:1112 Q1113:1116 S1117:1160 Q1161:1207 N1208:1208
+S1209:1212 Q1213:1221 S1222:1230 Q1231:1254 N1256:1261 Q1262:1264 N1265:1266 S1267:1267 N1268:1268 S1269:1273 Q1274:1287 N1288:2567
+N2584:2633 Q2634:2649 N2650:2653 Q2654:2683 N2684:2686 S2687:2695 N2696:2697 S2698:2700 Q2701:2703 S2704:2706 S2708:2713 N2714:3025
+S3026:3069 N3070:3071 S3072:3080 Q3081:3090 S3091:3091 Q3092:3095 N3096:3097 Q3098:3098 S3099:3099 N3100:3106 S3107:3123 N3124:3125
+Q3126:3126 S3127:3127 N3128:3143 S3144:3147 Q3148:3203 S3204:3205 N3206:3206 S3207:3208 Q3209:3211 S3212:3217 Q3218:3227 N3228:3228
+Q3229:3397 S3398:3402 Q3403:3516 S3517:3518 N3519:3524 S3525:3533 Q3534:3577 S3578:3578 Q3579:3611 N3612:3659 S3660:3660 N3661:4015
+Q4016:4017 S4018:4054 N4055:4056 Q4057:4068 N4069:4112 S4113:4113 N4114:4131 S4132:4146 Q4147:4147 N4148:4155 Q4156:4173 S4174:4175
+Q4176:4186 S4187:4187 N4188:4223 S4224:4252 N4253:4308 Q4309:4331 N4332:4332 S4333:4351 N4352:4352 S4353:4356 N4357:4360 S4361:4365
+N4366:4366 Q4367:4401 S4402:4405 N4406:4424 Q4425:4439 N4440:4440 N4445:4452 N4457:4490 N4496:4525 N4531:4540 N4546:4605 N4611:4615
+N4626:4630 N4641:4645 N4666:4680 Q4681:4684 N4685:4697 Q4698:4698 N4699:4699 Q4700:4700 N4701:4709 Q4710:4743 S4744:4747 N4748:4749
+S4750:4750 N4751:4770 Q4771:4782 N4783:4783 N4785:4789 Q4793:4793 S4794:4797 N4798:4798 S4799:4799 N4800:4802 Q4803:4829 S4830:4830
+Q4831:4834 N4835:4838 Q4839:4858 Q4860:4867 S4868:4873 N4874:4881 S4882:4883 N4884:4900 Q4901:4925 N4926:4943 Q4944:4962 N4963:4963
+S4964:4964 N4965:4986 Q4987:5016 N5017:5028 Q5029:5050 S5051:5052 N5056:5062 Q5063:5068 N5069:5086 S5087:5088 Q5089:5130 N5131:5131
+Q5132:5204 S5205:5205 N5206:5238 S5239:5245 N5246:5249 S5250:5256 N5257:5278 S5279:5320 Q5321:5424 S5425:5426 N5427:5427 Q5428:5438
+N5439:5443 S5444:5444 N5445:5479 S5480:5494 Q5495:5514 N5515:5515 S5516:5518 Q5519:5541 N5542:5580 S5581:5590 N5591:5592 S5593:5593
+N5594:5594 Q5595:5643 S5644:5667 N5668:5668 Q5669:5672 N5673:5675 S5676:5685 N5686:5696 S5697:5697 N5698:5710 S5711:5712 N5713:5752
+S5753:5756 N5757:5763 Q5764:5764 N5765:5788 Q5789:5818 S5819:5823 N5824:5825 S5826:5826 N5827:5842 Q5843:5877 S5878:5878 Q5879:5920
+N5921:5933 S5934:5935 N5936:5943 S5944:5961 N5962:5963 Q5964:5992 N5993:6048 S6049:6049 Q6050:6051 S6052:6052 Q6053:6111 N6112:6112
+Q6113:6115 N6116:6116 Q6117:6118 S6119:6119 Q6120:6122 S6123:6123 N6124:6156 S6157:6160 Q6161:6162 S6163:6168 Q6169:6186 S6187:6187
+N6188:6203 Q6204:6211 S6212:6218 N6219:6221 Q6222:6223 S6224:6224 N6225:6227 Q6228:6234 N6235:6242 S6243:6250 N6251:6270 S6271:6272
+N6273:6273 S6274:6274 N6275:6275 S6276:6277 N6278:6278 S6279:6282 Q6283:6283 N6284:6284 Q6285:6317 N6318:6347 S6348:6349 N6350:6355
+S6356:6372 N6373:6373 Q6374:6377 N6378:6378 S6379:6381 N6382:6411 S6412:6412 N6413:6413 S6414:6414 Q6415:6461 S6462:6462 N6463:6474
+Q6475:6475 S6476:6495 N6496:6529 S6530:6533 N6534:6544 S6545:6547 N6548:6549 S6550:6554 N6555:6558 Q6559:6559 S6560:6560 N6561:6687
+S6688:6689 N6690:6715 S6716:6742 Q6743:6749 N6750:6806 Q6807:6867 S6868:6868 N6869:6886 S6887:6888 N6889:6891 Q6892:6892 S6893:6893
+N6894:6894 Q6895:6920 N6921:6937 Q6938:6940 S6941:6960 N6961:6980 S6981:6986 N6987:6993 Q6994:6994 S6995:6999 N7000:7001 S7002:7002
+Q7003:7009 N7010:7012 Q7013:7013 S7014:7016 N7017:7071 S7072:7083 N7084:7110 Q7111:7167 S7168:7170 N7171:7189 S7190:7192 N7193:7193
+S7194:7194 N7195:7214 S7215:7215 N7216:7218 S7219:7221 N7222:7226 S7227:7240 Q7241:7241 N7242:7242 S7243:7250 Q7251:7251 N7252:7253
+S7254:7255 N7256:7267 Q7268:7271 N7272:7291 Q7292:7316 S7317:7325 N7326:7342 S7343:7343 N7344:7345 S7346:7347 N7348:7351 S7352:7355
+N7356:7357 S7358:7359 N7360:7372 S7373:7387 N7388:7411 Q7412:7413 N7414:7415 S7416:7416 N7417:7425 S7426:7426 N7427:7431 S7432:7434
+N7435:7436 S7437:7437 N7438:7438 S7439:7442 Q7443:7508 S7509:7511 Q7512:7513 N7514:7528 Q7529:7530 N7531:7537 Q7538:7603 N7604:7625
+S7626:7632 N7633:7665 S7666:7668 N7669:7670 S7671:7671 N7672:7673 S7674:7674 Q7675:7675 S7676:7676 N7677:7677 S7678:7682 N7683:7683
+S7684:7685 Q7686:7751 N7752:7773 Q7774:7785 S7786:7789 N7790:7790 S7791:7791 N7792:7800 Q7801:7801 N7802:7803 S7804:7804 Q7805:7805
+S7806:7806 N7807:7814 Q7815:7815 S7816:7819 N7820:7820 S7821:7823 N7824:7825 Q7826:7826 N7827:7829 S7830:7842 N7843:7845 S7846:7847
+N7848:7851 S7852:7853 N7854:7864 S7865:7867 N7868:7879 S7880:7880 N7881:7882 S7883:7883 Q7884:7885 S7886:7886 N7887:7888 S7889:7889
+N7890:7891 S7892:7894 N7895:7895 S7896:7897 N7898:7898 Q7899:7899 S7900:7907 N7908:7913 S7914:7914 N7915:7916 S7917:7917 Q7918:7918
+N7919:7919 Q7920:7925 N7926:7926 Q7927:7927 N7928:7933 S7934:7939 N7940:7964 S7965:7968 Q7969:8001 N8002:8018 Q8019:8022 N8023:8024
+S8025:8038 N8039:8039 S8040:8044 N8045:8047 S8048:8048 N8049:8049 S8050:8050 N8051:8052 S8053:8058 N8059:8059 S8060:8067 N8118:8123
+N8125:8126 Q8127:8153 S8154:8154 Q8155:8181 Q8185:8187 S8188:8188 Q8189:8198 N8199:8218 S8219:8219 N8220:8220 S8221:8227 N8228:8230
+S8231:8231 N8232:8232 S8233:8233 N8234:8234 S8235:8235 N8236:8236 S8237:8237 N8238:8238 S8239:8242 N8243:8251 S8252:8252 N8253:8264
+Q8265:8284 N8285:8295 S8296:8304 Q8305:8308 N8309:8309 Q8310:8312 N8313:8313 Q8314:8316 N8317:8317 Q8318:8320 N8321:8336 S8337:8337
+N8338:8357 S8358:8359 N8360:8360 S8361:8362 N8363:8365 Q8366:8369 N8370:8370 Q8371:8372 S8373:8373 N8374:8374 Q8375:8375 S8376:8376
+N8377:8377 S8378:8379 N8380:8397 S8398:8429 N8430:8442 S8443:8443 N8444:8450 S8451:8465 N8466:8470 S8471:8476 N8477:8478 S8479:8479
+N8480:8497 S8498:8501 Q8502:8505 S8506:8522 S8524:8524 N8525:8527 S8528:8530 N8531:8535 S8536:8537 N8538:8538 S8539:8539 Q8540:8540
+N8541:8572 Q8573:8662 N8663:8665 Q8666:8674 N8675:8684 Q8685:8689 N8690:8696 Q8697:8747 N8748:8754 N8756:8764 N8766:8773 N8775:8785
+N8787:8797 N8799:8809 S8810:8812 N8813:8814 Q8816:8822 N8823:8827 S8828:8829 N8831:8847 S8848:8855 N8856:8859 Q8860:8861 N8862:8862
+]]):gmatch('([QSN])(%d+):(%d+)')do
+    for id=tonumber(first),tonumber(last)do labelKinds[id]=kind end
+end
+local function labelKind(id,accessory)
+    id=tonumber(id)
+    if labelKinds[id]then return labelKinds[id]end
+    local meta=CM and CM.meta and CM.meta[id]
+    if meta and meta.kind==4 then return 'N'end
+    if accessory or (meta and (meta.accessory or meta.kind==3)) then return 'Q' end
+    if meta and meta.stack and meta.stack>1 then return 'S' end
+    if meta and (meta.stack==1 or meta.kind==4)then return 'N'end
+end
+local function classifyLabel(row,serverQuality)
+    local kind=labelKind(row.id or row.model_id,row.accessory)
+    local label=tostring(row.label or row.dom_text or ''):gsub('%s','')
+    if label:match('^%d%d?%d?[.,]%d%d%d$')then label=label:gsub('[.,]','')end
+    local number=label:match('^%d+$') and tonumber(label)
+    local quality=tonumber(serverQuality)
+    if not quality or quality<0 then quality=tonumber(row.quality) end
+    if kind=='Q' or kind=='N' then
+        row.amount=1;row.max_amount=1
+        if kind=='Q' and number and (not quality or quality<0)then quality=number end
+        row.source=kind=='Q' and 'dom_quality' or 'dom_single'
+    elseif number and number>0 and (kind=='S' or not quality)then
+        row.amount=number;row.max_amount=number;row.source='dom_count'
+        if kind=='S' and row.amount_source=='dom_single' and row.accessory and quality==number then quality=nil end
+    end
+    row.quality=quality
+end
 stock_items = readJsonFromDisk(FILE_INVENTORY)
+for _,it in ipairs(stock_items or {})do
+    classifyLabel(it)
+    if it.source then it.amount_source=it.source;it.source=nil end
+end
 catalog_items = readJsonFromDisk(FILE_CATALOG)
 local raw_names = readJsonFromDisk(FILE_NAMES)
 if raw_names then
@@ -225,6 +312,12 @@ if raw_names then
     end
 end
 
+
+local function sampAddChatMessage(message)
+    local body=stripColorTags(message):gsub('^|%s*Central Market%s*',''):gsub('%s*By Edward$','')
+    body=body:gsub('(%d+ секунд)','{C0C0C0}%1{FFFFFF}'):gsub('/cm','{C0C0C0}/cm{FFFFFF}')
+    _G.sampAddChatMessage('{FF0000}| {FFFFFF}Central Market '..body..' {FF0000}By {00FFFF}Edward',-1)
+end
 function events.onShowDialog(id, style, title, b1, b2, text)
     local clean_title = stripColorTags(title)
     local clean_text = stripColorTags(text)
@@ -299,7 +392,7 @@ function events.onShowDialog(id, style, title, b1, b2, text)
     if RunState.buying_scan.active then
         if RunState.buying_scan.stage == 'waiting_dialog' and (title:find("Управление лавкой") or title:find("Лавка") or id == 9) then
             RunState.buying_scan.stage = 'waiting_category_menu'
-            local idx = 0
+            local idx = style==5 and -1 or 0
             local target_idx = 1
             for line in text:gmatch("[^\r\n]+") do
                 if stripColorTags(line):find("Выставить товар на скупку") then target_idx = idx break end
@@ -311,7 +404,7 @@ function events.onShowDialog(id, style, title, b1, b2, text)
         
         if RunState.buying_scan.stage == 'waiting_category_menu' and (title:find("Скупка:") or id == 10 or id == 801) then
             RunState.buying_scan.stage = 'waiting_full_list_menu'
-            local idx = 0
+            local idx = style==5 and -1 or 0
             local target_idx = 1
             for line in text:gmatch("[^\r\n]+") do
                 if stripColorTags(line):find("Поиск по категориям") then target_idx = idx break end
@@ -323,7 +416,7 @@ function events.onShowDialog(id, style, title, b1, b2, text)
         
         if RunState.buying_scan.stage == 'waiting_full_list_menu' and (id == 911 or id == 802 or title:find("Категории для поиска") or text:find("Весь список")) then
             RunState.buying_scan.stage = 'processing_page'
-            local idx = 0
+            local idx = style==5 and -1 or 0
             local target_idx = -1
             for line in text:gmatch("[^\r\n]+") do
                 if stripColorTags(line):find("Весь список") then target_idx = idx break end
@@ -335,7 +428,7 @@ function events.onShowDialog(id, style, title, b1, b2, text)
         end
         
         if RunState.buying_scan.stage == 'processing_page' and (id == 10 or title:find("Скупка:") or title:find("Весь список") or title:find("Страница")) then
-            processBuyingPage(text, id)
+            processBuyingPage(text, id, style)
             return false
         end
         
@@ -499,9 +592,9 @@ do
     function PK.send(bs)
         local send = raknetSendBitStreamEx or raknetSendBitStream
         PK.ownSend = true
-        local ok = pcall(send, bs, 1, 7, 0)
+        local ok,result = pcall(send, bs, 1, 7, 0)
         PK.ownSend = false
-        return ok
+        return ok and result~=false
     end
 
     local function sendCEF(cmd, payload)
@@ -615,10 +708,11 @@ function PK.hookReceive(id, bs)
     if not json then return end
     local decoded, data = pcall(cjson.decode, json)
     if not decoded or type(data) ~= 'table' then return end
+    if data.data then data={data} elseif data.items then data={{data=data}} end
     for _, entry in ipairs(data) do
-        local inventory = entry.data
+        local inventory = type(entry)=='table' and entry.data
         if type(inventory)=='table'then CM.tradeInventory(inventory)end
-        CM.captureShop(inventory,entry.action)
+        if inventory then CM.captureShop(inventory,entry.action)end
         if type(inventory) == 'table' and tonumber(inventory.type) == 1
            and type(inventory.items) == 'table' then
             parseMobileCEF(52, cjson.encode(inventory), entry.action)
@@ -765,7 +859,7 @@ function CM.initialize()
                 local ok,items=pcall(cjson.decode,raw)
                 if ok and type(items)=='table' then
                     for i,it in ipairs(items) do
-                        CM.meta[tonumber(it.id)]={icon=tostring(it.icon or (tostring(it.id)..'.webp')),accessory=tonumber(it.type)==2,name=u8:decode(it.name or '')}
+                        CM.meta[tonumber(it.id)]={icon=tostring(it.icon or (tostring(it.id)..'.webp')),accessory=tonumber(it.type)==2,kind=tonumber(it.type),stack=tonumber(it.stack),name=u8:decode(it.name or '')}
                         if i%128==0 then wait(0) end
                     end
                     break
@@ -868,7 +962,9 @@ function CM.start(isSell)
     if isSell then RunState.selling=state else RunState.buying=state end
     menu_open[0]=false
     lua_thread.create(function()
-        local ok,why=CM.prepareHide(state)
+        if not isSell then CM.releaseHide(false) end
+        local ok,why=true,nil
+        if isSell then ok,why=CM.prepareHide(state) end
         if not ok then CM.fail(state,why);return end
         if not state.active then return end
         watchShopProximity(function()return isSell and RunState.selling or RunState.buying end,45000)
@@ -884,7 +980,7 @@ end
 function CM.touch(v) return math.max(48,CM.k(v)) end
 CM.colorNames={'Без цвета','Красный','Тёмно-оранжевый','Оранжевый','Жёлтый','Зелёный','Голубой','Синий','Розовый','Малиновый'}
 CM.swatches={{.50,.55,.60},{.94,.12,.16},{.76,.27,.04},{1,.49,.08},{1,.85,.12},{.18,.77,.28},{.21,.80,.98},{.18,.34,.94},{1,.49,.74},{.82,.08,.36}}
-function CM.blocked(it)
+function CM.blocked(it,allowUnknown)
     if CM.isUserLocked and CM.isUserLocked(it,true)then return 'Заблокировано вами'end
     local untilTime=tonumber(it.time) or 0
     if untilTime>os.time() then return 'КД '..CM.duration(untilTime-os.time()) end
@@ -895,7 +991,7 @@ function CM.blocked(it)
     if it.hold==true or tonumber(it.hold)==1 then return 'Закреплён' end
     if tonumber(it.blackout)==1 or it.blackout==true then return 'Недоступен' end
     if it.available==false or tonumber(it.available)==0 then return 'Недоступен' end
-    if not tonumber(it.amount) or tonumber(it.amount)<1 then return 'Количество неизвестно' end
+    if not (allowUnknown and it.amount==nil) and (not tonumber(it.amount) or tonumber(it.amount)<1) then return 'Количество неизвестно' end
 end
 function CM.duration(n)
     n=math.max(0,math.floor(n));return string.format('%02d:%02d:%02d',math.floor(n/3600),math.floor(n/60)%60,n%60)
@@ -916,7 +1012,7 @@ function CM.add(item,target,path,isSell)
     end
     local it={name=item.name,model_id=item.model_id or item.index,amount=item.amount or item.max_amount or 1,max_amount=item.amount or item.max_amount,price=isSell and Prefs.default_sell_price or Prefs.default_buy_price,use_max=isSell==true}
     if isSell then
-        it.accessory=item.accessory;it.source_slot=item.slot;it.quality=item.quality;it.rating=item.rating;it.enchant=item.enchant
+        it.accessory=item.accessory;it.source_slot=item.slot;it.plate=item.plate;it.charge=item.charge;it.quality=item.quality;it.rating=item.rating;it.enchant=item.enchant
     else it.accessory=CM.accessory(item);if it.accessory then it.color_id=0 end end
     target[#target+1]=it;writeJsonToDisk(path,target)
 end
@@ -924,8 +1020,11 @@ function CM.groups(source,query,isSell,cache)
     if cache.source~=source or cache.query~=query or cache.revision~=(CM.inventoryRevision or 0) or cache.expansion~=CM.expansion or cache.lockRevision~=(CM.lockRevision or 0) then
         cache.groups={};local map={}
         for _,it in ipairs(source)do
-            if query=='' or toLowerRu(it.name or ''):find(query,1,true)then
+            if query=='' or toLowerRu(it.name or ''):find(query,1,true) or
+               (it.plate and it.plate:lower():gsub('%s',''):find((query:lower():gsub('%s','')),1,true))then
                 local key=tostring(it.model_id or it.index or it.name)
+                if isSell and (it.enchant or it.quality)then key=key..':q'..tostring(it.quality)..':e'..tostring(it.enchant)end
+                if isSell and it.plate then key=key..':'..it.plate..':'..tostring(it.charge or '')end
                 local group=map[key]
                 if not group then group={key=key,name=it.name,model_id=it.model_id,index=it.index,variants={},amount=0};map[key]=group;cache.groups[#cache.groups+1]=group end
                 group.variants[#group.variants+1]=it;group.amount=group.amount+(tonumber(it.amount or it.max_amount)or 0);if isSell and not tonumber(it.amount)then group.unknown=(group.unknown or 0)+1 end
@@ -971,8 +1070,10 @@ function CM.watchdog()
     end
 end
 function CM.row(raw,name)
-    return {name=name,slot=tonumber(raw.slot),model_id=tonumber(raw.item),amount=tonumber(raw.amount),max_amount=tonumber(raw.amount),
-        quality=tonumber(raw.quality),rating=tonumber(raw.rating),enchant=tonumber(raw.enchant),time=tonumber(raw.time),cooldown=tonumber(raw.cooldown),amount_source=raw.amount_source,dom_text=raw.dom_text,dom_blocked=raw.dom_blocked,dom_timed=raw.dom_timed,accessory=raw.accessory,
+    local kind=labelKind(raw.item,raw.accessory)
+    local amount=(kind=='Q' or kind=='N') and 1 or tonumber(raw.amount)
+    return {name=name,slot=tonumber(raw.slot),model_id=tonumber(raw.item),amount=amount,max_amount=amount,
+        quality=tonumber(raw.quality),rating=tonumber(raw.rating),enchant=tonumber(raw.enchant),time=tonumber(raw.time),cooldown=tonumber(raw.cooldown),amount_source=raw.amount_source,plate=raw.plate,charge=tonumber(raw.charge),dom_text=raw.dom_text,dom_blocked=raw.dom_blocked,dom_timed=raw.dom_timed,accessory=raw.accessory,
         available=raw.available,is_use=raw.is_use,hold=raw.hold,blackout=raw.blackout,text=raw.text,description=raw.description}
 end
 
@@ -1026,6 +1127,7 @@ function CM.inventoryStats()
 end
 
 function CM.sameVariant(config,row)
+    if config.plate and config.plate~=row.plate then return false end
     if config.source_slot~=nil and tonumber(config.source_slot)~=tonumber(row.slot) then return false end
     for _,key in ipairs({'quality','rating','enchant'})do if config[key]~=nil and tonumber(config[key])~=tonumber(row[key])then return false end end
     return true
@@ -1084,6 +1186,24 @@ function CM.displayName(it)
  if name:match('^Предмет%s*#?%d+$')then return'Без названия'end
  return name
 end
+function CM.badges(it,x,y,width)
+    local k=CM.k;local dl=imgui.GetWindowDrawList();local limit=x+width;local drawn=false
+    local function tag(value,bg,fg)
+        local text=u8(value);local pad=k(8);local size=imgui.CalcTextSize(text).x+2*pad
+        if x+size>limit and drawn then return end
+        local fit=math.min(limit-x,size)
+        if fit<=2*pad then return end
+        dl:AddRectFilled(imgui.ImVec2(x,y-k(3)),imgui.ImVec2(x+fit,y+imgui.GetTextLineHeight()+k(3)),imgui.ColorConvertFloat4ToU32(bg),k(7))
+        CM.text(x+pad,y,text,fg,fit-2*pad)
+        x=x+fit+k(6);drawn=true
+    end
+    if it.plate then tag(it.plate,CM.rgba(203,225,246),CM.rgba(16,37,58))end
+    if it.charge then tag(it.charge..'%',CM.rgba(17,69,58),CM.rgba(108,247,185))end
+    if it.quality and it.quality>=0 then tag('Кач. '..it.quality,CM.rgba(62,48,91),CM.rgba(220,195,255))end
+    if it.enchant and it.enchant>0 then tag('+'..it.enchant,CM.rgba(83,54,24),CM.rgba(255,199,109))end
+    if it.rating and it.rating>=0 then tag('Рейтинг '..it.rating,CM.rgba(27,61,83),CM.rgba(148,214,251))end
+    return drawn
+end
 function CM.drawSource(row,j,isSell,target,path,chosen,drag,stride)
     local k=CM.k;local g,it=row.group,row.item;local p=imgui.GetCursorScreenPos();local w=imgui.GetContentRegionAvail().x;local dl=imgui.GetWindowDrawList();local h=stride-k(12)
     local candidate=it;local allBlocked=true
@@ -1102,17 +1222,19 @@ function CM.drawSource(row,j,isSell,target,path,chosen,drag,stride)
     local line1,line2
     if not row.child and #g.variants>1 then
         line1='Всего '..CM.slotText(#g.variants)
-        line2=g.unknown and('Количество: '..g.amount..' + ?')or('Количество: '..g.amount)
+        local single=labelKind(it.model_id,it.accessory)
+        line2=(single=='N' or single=='Q')and 'По 1 шт.' or (g.unknown and('Количество: '..g.amount..' + ?')or('Количество: '..g.amount))
     else
         line1=isSell and(tostring(it.amount or '?')..' шт. / '..CM.slotText(1))or'Нажмите, чтобы добавить'
-        local attrs={};if it.quality and it.quality>=0 then attrs[#attrs+1]='Кач. '..it.quality end
-        if it.rating and it.rating>=0 then attrs[#attrs+1]='Рейтинг '..it.rating end
-        if it.enchant and it.enchant>0 then attrs[#attrs+1]='+'..it.enchant end
-        line2=table.concat(attrs,' / ')
+        line2=''
     end
     if locked then line2='Заблокировано вами'elseif allBlocked and isSell then line2=CM.blocked(it)or'Недоступен'end
-    CM.text(x,p.y+k(52),u8(line1),Palette.text_secondary,w-(x-p.x)-k(140))
-    CM.text(x,p.y+k(94),u8(line2),locked and Palette.accent_danger or Palette.text_secondary,w-(x-p.x)-k(140))
+    local width=w-(x-p.x)-k(140)
+    local group=not row.child and #g.variants>1
+    local badges=isSell and (it.plate or it.enchant or it.quality or not group) and CM.badges(it,x,p.y+k(96),width)
+    if badges and line2~='' then line1=line1..' / '..line2 end
+    CM.text(x,p.y+k(52),u8(line1),Palette.text_secondary,width)
+    if not badges then CM.text(x,p.y+k(94),u8(line2),locked and Palette.accent_danger or Palette.text_secondary,width)end
     imgui.SetCursorScreenPos(p)
     imgui.InvisibleButton('##cm_card'..j,imgui.ImVec2(math.max(20,w-k(isSell and 140 or 70)),h))
     local cardClick=imgui.IsItemHovered()and imgui.IsMouseReleased(0)
@@ -1137,9 +1259,47 @@ CM.hideJS=[==[(function(){
 var id=__HIDE__,state=window.__edwardCMHidden;
 if(state)state.dispose(false);
 var style=document.createElement('style');style.id='edward-cm-hidden';
-style.textContent='.view-inventory,.inventory,.inventory-main,.inventory__character-wrapper,.inventory__main-inventory-wrapper{visibility:hidden!important;opacity:0!important;pointer-events:none!important}';document.head.appendChild(style);
-var deadline=Date.now()+5000;
-state={id:id,touch:function(){deadline=Date.now()+5000;},dispose:function(restore){clearInterval(state.timer);style.remove();if(window.__edwardCMHidden===state)delete window.__edwardCMHidden;
+style.textContent='.view-inventory,.inventory,.inventory-main,.inventory__character-wrapper,.inventory__main-inventory-wrapper,.inventory-grid,.inventory-grid *,.inventory-item-hoc,.inventory-item-hoc *,.inventory-item,.inventory-item *{visibility:hidden!important;opacity:0!important;pointer-events:none!important}';document.head.appendChild(style);
+var deadline=Date.now()+5000,marked=new Set(),frame=0;
+var attr='data-edward-cm-panel',selector='['+attr+'="'+id+'"]';
+style.textContent+=selector+','+selector+'::before,'+selector+'::after{opacity:0!important;visibility:hidden!important;pointer-events:none!important;transition:none!important}';
+function refresh(){
+ frame=0;
+ var next=new Set(),visited=new Set();
+ document.querySelectorAll('.inventory-grid,.inventory-grid__grid,.inventory-item-hoc').forEach(function(cell){
+  for(var p=cell.parentElement;p&&p!==document.body&&p!==document.documentElement;p=p.parentElement){
+   if(visited.has(p))break;
+   visited.add(p);
+   var r=p.getBoundingClientRect();
+   if(r.width>innerWidth*0.72)break;
+   if(r.width<innerWidth*0.18||r.height<innerHeight*0.25)continue;
+   if(p.querySelector('[role="dialog"],.view-hud,.mobile-hud'))break;
+   next.add(p);
+  }
+ });
+ marked.forEach(function(p){if(!next.has(p))p.removeAttribute(attr);});
+ next.forEach(function(p){if(!marked.has(p))p.setAttribute(attr,id);});
+ marked=next;
+}
+function schedule(){if(!frame)frame=requestAnimationFrame(refresh);}
+function hasGrid(n){
+ var q='.inventory-grid,.inventory-grid__grid,.inventory-item-hoc';
+ return n.nodeType===1&&(n.matches(q)||n.querySelector(q));
+}
+var observer=new MutationObserver(function(changes){
+ for(var i=0;i<changes.length;i++){
+  var c=changes[i];
+  if(c.target.nodeType===1&&c.target.closest('.inventory-grid'))continue;
+  if(Array.prototype.some.call(c.addedNodes,hasGrid)||Array.prototype.some.call(c.removedNodes,hasGrid)){schedule();break;}
+ }
+});
+observer.observe(document.body,{childList:true,subtree:true});
+addEventListener('resize',schedule);refresh();
+state={id:id,touch:function(){deadline=Date.now()+5000;schedule();},dispose:function(restore){
+clearInterval(state.timer);observer.disconnect();removeEventListener('resize',schedule);
+if(frame)cancelAnimationFrame(frame);
+marked.forEach(function(p){p.removeAttribute(attr);});marked.clear();style.remove();
+if(window.__edwardCMHidden===state)delete window.__edwardCMHidden;
 var grid=document.querySelector('.inventory-main .inventory-grid');if(restore&&grid&&grid.getClientRects().length&&typeof window.executeEvent==='function')window.executeEvent('cef.toggleServerCursor','[true,true]');}};
 state.timer=setInterval(function(){if(Date.now()>deadline)state.dispose(true);},500);window.__edwardCMHidden=state;
 if(window.cef&&window.cef.SendMessage)window.cef.SendMessage('__edward_cm_hide|'+id,0);
@@ -1517,11 +1677,9 @@ function CM.trade(isSell,width)
                 CM.icon(it,p.x+k(12),p.y+k(28),k(70));CM.text(p.x+k(100),p.y+k(10),u8(CM.displayName(it)),nil,w-k(isSell and 230 or 170))
                 if CM.isUserLocked(it,isSell)then CM.text(p.x+k(100),p.y+k(48),u8'Заблокировано вами',Palette.accent_danger,w-k(150))
                 elseif isSell then
-                    local label=it.source_slot~=nil and '1 слот'or'Подходящие слоты'
-                    if it.quality and it.quality>=0 then label=label..' / Кач. '..it.quality end
-                    if it.rating and it.rating>=0 then label=label..' / Рейтинг '..it.rating end
-                    if it.enchant and it.enchant>0 then label=label..' / +'..it.enchant end
-                    CM.text(p.x+k(100),p.y+k(48),u8(label),Palette.text_secondary,w-k(150))
+                    if not CM.badges(it,p.x+k(100),p.y+k(48),w-k(230))then
+                        CM.text(p.x+k(100),p.y+k(48),u8(it.source_slot~=nil and '1 слот'or'Подходящие слоты'),Palette.text_secondary,w-k(230))
+                    end
                 end
                 if isSell then
                     imgui.SetCursorScreenPos(imgui.ImVec2(p.x+w-k(118),p.y+k(4)))
@@ -1714,7 +1872,8 @@ function send(value){
 }
 function snapshot(){
  var grids=Array.from(document.querySelectorAll('.inventory-main .inventory-grid'));
- var grid=grids.find(function(g){return g.getClientRects().length>0;});
+ var expected=__EDWARD_SLOTS__;
+ var grid=grids.find(function(g){return g.getClientRects().length>0&&(!expected||g.querySelectorAll('.inventory-grid__grid > .inventory-item-hoc').length===expected);});
  if(!grid||grid.querySelector('.inventory-grid__loader:not(.inventory-grid__loader_invisible)'))return null;
  var search=grid.querySelector('.inventory-search__search-field');
  if(search&&search.value.trim())return {error:'search'};
@@ -1734,8 +1893,41 @@ function snapshot(){
   var accessory=!!item.querySelector('.inventory-item__activity-icon.icon-type-accessories');
   var upgrade=compact.match(/^\+(\d+)$/);
   var row={slot:slot,id:itemId,amount:accessory?1:(value||1),accessory:accessory,label:text.slice(0,120),source:value&&!accessory?'dom_count':'dom_single'};
-  if(accessory&&value)row.quality=value;
+  var plate=text.trim().match(/^([A-Z0-9]{5,10})\s+(\d{2,3})\s+RUS(?:\s|$)/i);
+  if(plate)row.plate=plate[1].toUpperCase()+' '+plate[2]+' RUS';
+  var charge=text.match(/\u0417\u0430\u0440\u044f\u0434\s*:?\s*(\d{1,3})\s*%/i);
+  if(charge&&Number(charge[1])<=100)row.charge=Number(charge[1]);
+  for(var field of ['quality','enchant']){
+   var attr='data-'+field;
+   var node=item.hasAttribute(attr)?item:item.querySelector('['+attr+']');
+   if(node&&/^\d{1,5}$/.test(node.getAttribute(attr)))row[field]=Number(node.getAttribute(attr));
+  }
   if(upgrade)row.enchant=Number(upgrade[1]);
+  if(row.enchant==null){
+   var levels=new Set();
+   function readLevel(v,numeric){
+    var str=String(v||'').trim().replace(/^["']|["']$/g,'').trim();
+    var m=str.match(/^\+\s*(\d{1,3})$/) || (numeric&&str.match(/^(\d{1,3})$/));
+    if(m)levels.add(Number(m[1]));
+   }
+   var nodes=cells[slot].querySelectorAll('[data-enchant],[data-sharpening],[class*="enchant"],[class*="sharpen"],[class*="upgrade"],[class*="improvement"],[class*="enhance"]');
+   for(var node of nodes){
+    var cls=node.getAttribute('class')||'';
+    var explicit=/enchant|sharpen/i.test(cls);
+    readLevel(node.getAttribute('data-enchant'),true);
+    readLevel(node.getAttribute('data-sharpening'),true);
+    readLevel(node.textContent,explicit);
+    var suffix=cls.match(/(?:enchant|sharpen)(?:ment|ing)?[-_]+(?:level[-_]+)?(\d{1,3})(?:\s|$)/i);
+    if(suffix)readLevel(suffix[1],true);
+    for(var side of ['::before','::after'])readLevel(getComputedStyle(node,side).content,explicit);
+   }
+   if(!text||accessory){
+    for(var target of [cells[slot],item,image,label])if(target){
+     for(var side of ['::before','::after'])readLevel(getComputedStyle(target,side).content,false);
+    }
+   }
+   if(levels.size===1)row.enchant=levels.values().next().value;
+  }
   if(/^\d+:\d{2}:\d{2}$/.test(compact)||/^\d+\s*(?:\u0434|d)/i.test(text))row.timed=true;
   row.blocked=item.matches('[aria-disabled="true"], .inventory-item--disabled, .inventory-item--blackout');
   items.push(row);
@@ -1771,7 +1963,7 @@ end
 function CM.domMessage(text)
     local id,part,total,hex=text:match('^__edward_cm_dom|(%d+)|(%d+)|(%d+)|([%x]+)$')
     local st=CM.dom
-    if not id or not st or tonumber(id)~=st.id or not RunState.inventory_scan.active then return end
+    if not id or not st or tonumber(id)~=st.id or not (st.owner or RunState.inventory_scan).active then return end
     part,total=tonumber(part),tonumber(total)
     if total<1 or total>512 or part<1 or part>total or #hex>850 or #hex%2~=0 then st.error='Повреждён ответ интерфейса';return end
     if st.total and st.total~=total then st.error='Изменилось число частей ответа';return end
@@ -1779,7 +1971,7 @@ function CM.domMessage(text)
     local n=0;for i=1,total do if st.parts[i]then n=n+1 end end
     if n==total then st.payload=table.concat(st.parts)end
 end
-function CM.applyDOM(result)
+function CM.applyDOM(result,owner)
     if type(result)~='table'then return false,'Неверный ответ интерфейса' end
     if result.error then
         local errors={search='Очистите поиск в игровом инвентаре и повторите обновление.',timeout='Интерфейс инвентаря не подготовился за 10 секунд.'}
@@ -1787,7 +1979,7 @@ function CM.applyDOM(result)
     end
     local slots=tonumber(result.slots)
     if not slots or slots<1 or slots>16384 or type(result.items)~='table'then return false,'Не найден список слотов в интерфейсе.'end
-    local state=RunState.inventory_scan
+    local state=owner or RunState.inventory_scan
     if state.expectedSlots and slots~=state.expectedSlots then return false,'Размер списка CEF не совпадает с инвентарём. Повторите обновление.'end
     local inv=CM.inventory or {slots={},observed={},count=0};local seen={}
     for _,it in ipairs(result.items)do
@@ -1795,23 +1987,32 @@ function CM.applyDOM(result)
         if not slot or slot<0 or slot>=slots or slot%1~=0 or seen[slot]or not id or id<1 or id%1~=0 or not amount or amount<1 or amount%1~=0 or amount>2147483647 then return false,'Некорректные данные слота CEF.'end
         local old=inv.slots[slot]
         if inv.observed[slot]and(not old or tonumber(old.item)~=id)then return false,'Предметы изменились во время чтения. Повторите обновление.'end
+        classifyLabel(it,old and old.quality)
         seen[slot]=it
     end
     for slot,raw in pairs(inv.slots)do if slot<slots and not seen[slot]then return false,'CEF ещё не отобразил все предметы. Повторите обновление.'end end
     for slot,it in pairs(seen)do
         local raw=inv.slots[slot]or{slot=slot,item=it.id,available=1}
-        raw.accessory=it.accessory==true;raw.amount=it.amount;raw.amount_source=it.source or'dom';raw.dom_text=it.label;raw.dom_blocked=it.blocked==true;raw.dom_timed=it.timed==true
+        raw.accessory=it.accessory==true
+        if not owner or it.source=='dom_quality' or (not raw.amount and (it.source=='dom_count' or it.accessory)) then
+            raw.amount=it.amount;raw.amount_source=it.source or 'dom'
+        end
+        raw.plate=it.plate;raw.charge=tonumber(it.charge);raw.dom_text=it.label;raw.dom_blocked=it.blocked==true;raw.dom_timed=it.timed==true
         if tonumber(it.quality)then raw.quality=tonumber(it.quality)end
         if tonumber(it.enchant)then raw.enchant=tonumber(it.enchant)end
         inv.slots[slot]=raw
     end
     inv.maxSlots=slots;CM.inventory=inv;CM.inventoryRevision=(CM.inventoryRevision or 0)+1
-    stock_items=CM.inventoryRows();state.domComplete=true
+    if not owner then stock_items=CM.inventoryRows() end;state.domComplete=true
     return true
 end
 function CM.pollDOM()
     local st=CM.dom
     if not st then return end
+    if st.owner then
+        if not st.owner.active or st.owner~=RunState.selling then CM.stopDOM()end
+        return
+    end
     if not RunState.inventory_scan.active then CM.stopDOM();return end
     if st.applied then return end
     if st.error then CM.fail(RunState.inventory_scan,st.error);return end
@@ -1830,14 +2031,14 @@ function CM.stopDOM()
     local st=CM.dom;CM.dom=nil
     if st and CM.bridge then pcall(CM.bridge.execute,'if(window.__edwardCMReader&&window.__edwardCMReader.id==='..st.id..'){window.__edwardCMReader.dispose();}')end
 end
-function CM.beginDOM()
+function CM.beginDOM(owner)
     if not PK.mode or not PK.mode:find('/RakLua',1,true)then return false,'Для локального чтения CEF нужен работающий обработчик RakLua.'end
     CM.stopDOM()
     local ok,why=CM.connectDOM();if not ok then return false,'Не удалось подключиться к WebView: '..tostring(why)end
     CM.domSerial=(CM.domSerial or 0)+1
     local id=math.floor(CM.now()*1000)%1000000000+CM.domSerial
-    CM.dom={id=id,parts={},started=CM.now()}
-    local code=CM.domJS:gsub('__REQUEST__',tostring(id))
+    CM.dom={owner=owner,id=id,parts={},started=CM.now()}
+    local code=CM.domJS:gsub('__REQUEST__',tostring(id)):gsub('__EDWARD_SLOTS__',tostring(tonumber(owner and owner.expectedSlots) or 0))
     local sent,error=CM.bridge.execute(code)
     if not sent then CM.dom=nil;return false,'Не удалось запустить чтение CEF: '..tostring(error)end
     return true
@@ -1862,7 +2063,12 @@ function CM.tradeFields(item,text)
     local t=CM.withoutItemName(CM.tradeText(text),item)
     local a=t:find('введите',1,true);local b=t:find('укажите',1,true)
     local start=a and b and math.min(a,b)or a or b
-    if start then t=t:sub(start)end
+    if start then
+        t=t:sub(start)
+        local stop=t:find('описание:',1,true) or t:find('название:',1,true)
+        if stop then t=t:sub(1,stop-1)end
+    end
+    t=t:gsub('кол%-во','количество')
     local example=t:find('пример:',1,true)
     if example then t=t:sub(1,example-1)end
     local fields={}
@@ -1898,10 +2104,21 @@ function CM.tradePayload(kind,item,text)
         if quantity then return nil,'Неизвестный формат окна: одновременно запрошены количество и цвет.' end
         return color<cost and string.format('%d,%d',c,price)or string.format('%d,%d',price,c)
     end
+    if not quantity and full:find('через запятую',1,true) then
+        if full:find('штук',1,true) or full:find(' шт',1,true) then quantity=full:find('штук',1,true) or full:find(' шт',1,true)
+        else return nil,'Не удалось определить порядок полей. Проверьте окно лавки.' end
+    end
     if quantity then
-        local amount=tonumber(item.use_max and item.max_amount or item.amount)
+        local amount=tonumber(item.amount)
+        if kind=='sell' and item.use_max then amount=tonumber(item.max_amount) end
         if kind=='sell' and item.use_max then
-            local max=full:match('выставить%s*(%d+)%s*шт')or full:match('стаке:%s*(%d+)')
+            local plain=full:gsub('\160',' ')
+            local digits='(%d[%d ]*)'
+            local max=plain:match('выставить%s*'..digits..'%s*шт') or plain:match('стаке:%s*'..digits)
+                or plain:match('доступное количество%s*:?%s*'..digits) or plain:match('максимальное количество%s*:?%s*'..digits)
+                or plain:match('доступно%s*:?%s*'..digits..'%s*шт') or plain:match('до%s+'..digits..'%s*шт')
+                or plain:match('у вас%s*:?%s*'..digits..'%s*шт')
+            if max then max=tonumber((max:gsub(' ',''))) end
             if max then amount=math.min(amount or tonumber(max),tonumber(max))end
         end
         if not amount or amount~=amount or amount%1~=0 or amount<1 then return nil,'Не получено корректное количество текущего предмета.' end
@@ -1946,8 +2163,18 @@ function CM.tradeDialogEvent(id,style,title,b1,b2,text)
     local management=(style==2 or style==4 or style==5)and(id==9 or caption:find('управление лавкой',1,true))
     local search=(style==2 or style==4 or style==5)and(id==10 or id==801 or caption:find('скупка:',1,true))
     local input=style==1 or style==3
-    if CM.tradeError(CM.withoutItemName(CM.tradeText(title..' '..text),st.current_item))and not management and not search then
-        CM.fail(st,'Сервер отклонил '..tostring(st.current_item and st.current_item.name or 'действие')..': '..stripColorTags(text));return
+    local expected=input and ((st.stage=='waiting_input' and id==240) or
+        (st.stage=='waiting_amount_price' and id==11) or (st.stage=='waiting_search_input' and id==909))
+    local body=CM.withoutItemName(t,st.current_item)
+    local prompt=input and (body:find('введите',1,true) or body:find('укажите',1,true))
+    local rejected=CM.tradeError(caption) or body:find('^ошибка') or body:find('^неверн') or body:find('^некоррект')
+    local card=st.stage=='waiting_input' and style==0 and (caption:find('информац',1,true) or t:find('название:',1,true))
+    if not card and not management and not search and (rejected or (expected and not prompt and CM.tradeError(body) and not body:find('название:',1,true)) or (not expected and not prompt and CM.tradeError(body)))then
+        CM.fail(st,'Сервер отклонил '..tostring(st.current_item and st.current_item.name or 'действие')..'. Проверьте окно сервера.');return
+    end
+    if card then
+        CM.fail(st,'Открылась карточка предмета. Проверьте режим продажи и слот '..tostring(st.clickedSlot.slot)..'.')
+        return
     end
     if st.stage=='waiting_result' then
         if (st==RunState.buying and(search or management))or(st==RunState.selling and management)then
@@ -1963,18 +2190,28 @@ function CM.tradeDialogEvent(id,style,title,b1,b2,text)
     end
     if st.stage=='waiting_dialog'and management then
         local wanted=st==RunState.buying and 'выставить товар на скупку'or'выставить товар на продажу'
-        local index=0;local found
+        local index=style==5 and -1 or 0;local found
         for line in text:gmatch('[^\r\n]+')do if CM.tradeText(line):find(wanted,1,true)then found=index;break end;index=index+1 end
-        if not found then CM.fail(st,'Не найден пункт «'..wanted..'».');return end
+        if not found or found<0 then CM.fail(st,'Не найден пункт «'..wanted..'».');return end
         if st==RunState.buying then
             st.current_item=st.config[st.current_idx];CM.tradeReply(st,id,1,found,'','waiting_search_menu')
         else
-            st.available_items={};st.last_packet_time=0;CM.tradeReply(st,id,1,found,'','waiting_cef_data')
+            st.available_items={};st.last_packet_time=0;CM.inventory={slots={},observed={},count=0,saleOnly=true};CM.tradeReply(st,id,1,found,'','waiting_cef_data')
         end
         return false
     end
     if st==RunState.buying then
-        if st.stage=='waiting_search_menu'and search then CM.tradeReply(st,id,1,0,'','waiting_search_input');return false end
+        if st.stage=='waiting_search_menu'and search then
+            local row=style==5 and -1 or 0
+            local choice
+            for line in text:gmatch('[^\r\n]+')do
+                local label=CM.tradeText(line)
+                if row>=0 and not label:find('категор',1,true) and (label:find('поиск',1,true) or label:find('найти',1,true))then choice=row;break end
+                row=row+1
+            end
+            if not choice and CM.tradeText(text):find('категор',1,true)then CM.fail(st,'Не найден поиск предмета.');return end
+            CM.tradeReply(st,id,1,choice or 0,'','waiting_search_input');return false
+        end
         if st.stage=='waiting_search_input'and input and(id==909 or t:find('название',1,true)or t:find('индекс',1,true))then
             local it=st.current_item;local itemId=it.model_id or it.index
             if not itemId then CM.fail(st,'Не найден ID товара '..tostring(it.name)..'. Обновите каталог.');return end
@@ -2580,7 +2817,7 @@ imgui.OnFrame(function()return menu_open[0]and(CM.copy.stage=='choose'or CM.copy
 function ToggleMenu()
     menu_open[0] = not menu_open[0]
     if menu_open[0] then
-        if CM.inventory and CM.inventory.count>0 then stock_items=CM.inventoryRows();list_cache_sell.query=nil end
+        if CM.inventory and not CM.inventory.saleOnly and CM.inventory.count>0 then stock_items=CM.inventoryRows();list_cache_sell.query=nil end
         sampAddChatMessage("{FF0000}| {FFFF00} Central Market {FFFFFF}Меню открыто!", -1)
     end
 end
@@ -2719,7 +2956,9 @@ function main()
                     if wait_start == 0 then wait_start = CM.now() end
                     
                     local now = CM.now()
-                    if RunState.selling.last_packet_time > 0 and (now - RunState.selling.last_packet_time > 0.5) then
+                    local inv=CM.inventory
+                    if RunState.selling.last_packet_time > 0 and (now - RunState.selling.last_packet_time > 0.5)
+                       and inv and (not inv.maxSlots or inv.count>=inv.maxSlots) then
                         RunState.selling.stage = 'running'
                         wait_start = 0
                         local running=RunState.selling
@@ -2931,10 +3170,36 @@ function formatCash(amount)
     return CM.money(amount)
 end
 
+function CM.readSaleSlots(st)
+    local inv=CM.inventory
+    st.expectedSlots=inv.maxSlots
+    local need=false
+    for _,cfg in ipairs(st.config or {})do if cfg.plate or cfg.enchant or cfg.quality then need=true;break end end
+    for _,raw in pairs(inv.slots) do
+        if (not raw.amount or labelKind(raw.item,raw.accessory)=='Q') and tonumber(raw.available)~=0 then need=true;break end
+    end
+    if need and CM.beginDOM(st) then
+        local reader=CM.dom
+        while st.active and CM.dom==reader and not reader.payload and not reader.error and CM.now()-reader.started<12 do wait(50) end
+        if CM.dom==reader then
+            if st.active and reader.payload and not reader.error then
+                local bytes=reader.payload:gsub('..',function(h)return string.char(tonumber(h,16))end)
+                local ok,result=pcall(cjson.decode,bytes)
+                if ok then CM.applyDOM(result,st) end
+            end
+            CM.stopDOM()
+        end
+    end
+    if st.active and RunState.selling==st then st.available_items=CM.inventoryRows() end
+end
+
 function processSellingCoroutine()
     local selling=RunState.selling
     local function isCurrentSale()return selling.active and RunState.selling==selling end
-    sampAddChatMessage("{FF0000}| {FFFF00} Central Market {FFFFFF}Активных слотов в лавке: " .. #selling.available_items .. ". Ищем совпадения...", -1)
+    CM.readSaleSlots(selling)
+    if not isCurrentSale()then return end
+    local skipped=0
+    sampAddChatMessage("{FF0000}| {FFFF00} Central Market {FFFFFF}Предметов в инвентаре: " .. #selling.available_items .. ". Ищем совпадения...", -1)
     wait(1000) 
     
     local items_exhibited = 0
@@ -2961,7 +3226,7 @@ function processSellingCoroutine()
         local matched_slots = {}
         if target_model_id then
             for _, available in ipairs(selling.available_items) do
-                if available.model_id == target_model_id and not usedSlots[available.slot] and not CM.blocked(available) and CM.sameVariant(config_item,available) then
+                if available.model_id == target_model_id and not usedSlots[available.slot] and not CM.blocked(available,true) and CM.sameVariant(config_item,available) then
                     table.insert(matched_slots, available)
                     if not config_item.use_max then break end
                 end
@@ -2972,19 +3237,30 @@ function processSellingCoroutine()
             for _, match in ipairs(matched_slots) do
                 if not isCurrentSale() then break end
                 
+                local raw=CM.inventory and CM.inventory.slots[match.slot]
+                local fresh=raw and CM.row(raw,display_name)
+                if not fresh or fresh.model_id~=target_model_id or CM.blocked(fresh,true) or not CM.sameVariant(config_item,fresh) then
+                    CM.fail(selling,'Изменился слот '..match.slot..'. Обновите список продажи.')
+                    return
+                end
+                match=fresh
                 selling.current_idx = i
                 local live={};for key,value in pairs(config_item)do live[key]=value end
-                live.amount=math.min(math.max(1,tonumber(config_item.amount)or 1),match.amount)
+                live.amount=tonumber(config_item.amount)
+                if match.amount and live.amount then live.amount=math.min(live.amount,match.amount) end
                 live.max_amount=match.amount
                 selling.current_item = live
                 selling.stage = 'waiting_input'
                 selling.stageAt=CM.now()
                 
-                sampAddChatMessage(string.format("{FF0000}| {FFFF00} Central Market {FFFFFF}Выставляем: %s (Слот: %d)", display_name, match.slot), -1)
+                sampAddChatMessage("Выставляем: " .. display_name, -1)
                 
                 usedSlots[match.slot]=true
                 selling.clickedSlot={slot=match.slot,item=match.model_id,amount=match.amount,available=match.available,blackout=match.blackout,is_use=match.is_use,hold=match.hold}
-                sendMobileCEFClick(match.slot, match.model_id, match.amount)
+                if not sendMobileCEFClick(match.slot, match.model_id, match.amount)then
+                    CM.fail(selling,'Не отправлен клик по слоту '..match.slot..'.')
+                    return
+                end
                 
                 local wait_time = 0
                 while isCurrentSale() and (selling.stage=='waiting_input'or selling.stage=='waiting_result')do
@@ -3004,11 +3280,12 @@ function processSellingCoroutine()
                 end
             end
         else
-            sampAddChatMessage("{FF0000}| {FFFF00} Central Market {FFFFFF}Пропущен: " .. display_name .. " (Не найден или серый слот)", -1)
+            skipped=skipped+1
         end
     end
     
     if isCurrentSale() then
+        if skipped>0 then sampAddChatMessage('Пропущено позиций: '..skipped..'. Проверьте слоты и доступность.',-1) end
         selling.stage = 'closing'
         sampAddChatMessage("{FF0000}| {FFFF00} Central Market {FFFFFF}Закрытие меню лавки...", -1)
         
@@ -3038,7 +3315,7 @@ end
 function startInventoryScan()
     CM.inventoryRevision=(CM.inventoryRevision or 0)+1
     if RunState.inventory_scan.active then return end
-    stock_items = {}
+    CM.resetInventory()
     RunState.inventory_scan.active = true
     RunState.inventory_scan.stage = "waiting_user"
     RunState.inventory_scan.has_received_data = false
@@ -3123,7 +3400,7 @@ function parseMobileCEF(msgId,json_str,action)
     if not ok or type(data)~='table'or type(data.items)~='table'then return end
     local inventory=RunState.inventory_scan;local sale=RunState.selling
     local isPlayerInventory=tonumber(data.type)==1
-    local selling=sale.active and sale.stage=='waiting_cef_data'and msgId==52
+    local selling=sale.active and (sale.stage=='waiting_cef_data' or sale.stage=='running')and msgId==52
     if not isPlayerInventory and not selling then return end
     if isPlayerInventory then
         CM.updateInventory(data,action)
@@ -3138,7 +3415,7 @@ function parseMobileCEF(msgId,json_str,action)
             inventory.complete=inventory.expectedSlots and inventory.seenCount>=inventory.expectedSlots or false
             inventory.stage='parsing';inventory.last_packet_time=CM.now();inventory.has_received_data=true
             stock_items=CM.inventoryRows()
-        elseif menu_open[0]and not selling then stock_items=CM.inventoryRows()end
+        elseif menu_open[0]and not selling and not CM.inventory.saleOnly then stock_items=CM.inventoryRows()end
     end
     if selling then
         local bySlot={};for i,it in ipairs(sale.available_items)do bySlot[it.slot]=i end
@@ -3160,12 +3437,12 @@ function parseMobileCEF(msgId,json_str,action)
     end
 end
 
-function processBuyingPage(dialog_text, dialog_id)
+function processBuyingPage(dialog_text, dialog_id, style)
     RunState.buying_scan.current_dialog_id = dialog_id
     RunState.buying_scan.progress=(RunState.buying_scan.progress or 0)+1
 
     local next_page_idx = -1
-    local current_idx = 0
+    local current_idx = style==5 and -1 or 0
     
     local sorted_prefixes = {}
     for _, p in ipairs(QUALITY_TAGS) do table.insert(sorted_prefixes, p) end

@@ -1,6 +1,6 @@
 {
   "enabled": true,
-  "pass": "MiningTools_2_9_KladHelper_1_3_20261211",
-  "message": "Исправлены скрипты Mining Tools и Klad Helper!\n\nMining Tools 2.9\nУскорены снятие BTC, заливка жидкости и включение видеокарт. Исправлены зависания и скрытие диалогов. Чтобы обновиться, введите /ec, найдите Mining Tools, нажмите «Обновить» и перезагрузите скрипт кнопкой 🔄.\n\nKlad Helper 1.3\nЖёлтые метки кладов снова появляются. Выкапывание кладов на нашем новом движке временно недоступно.\n\nBy Edward | Edward Scripts",
+  "pass": "CentralMarket_1_9_9_20261212",
+  "message": "Обновлён Central Market!\n\nИсправлены ошибки выставления на продажу и скупку. Добавлено отображение качества, номерных знаков и заточки.\n\nДля обновления откройте /ec → Central Market → «Обновить».\n\nBy Edward | Edward Scripts",
   "required_version": ""
 }
