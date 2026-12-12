@@ -1,5 +1,5 @@
 script_name("Central Market")
-script_version("1.9.9")
+script_version("2.0")
 script_author("By Edward")
 
 require 'lib.moonloader'
@@ -1126,11 +1126,68 @@ function CM.inventoryStats()
     return result
 end
 
+-- A saved slot is a preference. The variant must still match after a move.
+local function variantValue(key,value)
+    local n=tonumber(value)
+    if n==-1 or (key=='enchant' and n==0) then return nil end
+    return n
+end
 function CM.sameVariant(config,row)
-    if config.plate and config.plate~=row.plate then return false end
-    if config.source_slot~=nil and tonumber(config.source_slot)~=tonumber(row.slot) then return false end
-    for _,key in ipairs({'quality','rating','enchant'})do if config[key]~=nil and tonumber(config[key])~=tonumber(row[key])then return false end end
+    if (config.plate or '')~=(row.plate or '') then return false end
+    for _,key in ipairs({'quality','rating','enchant'})do
+        if variantValue(key,config[key])~=variantValue(key,row[key]) then return false end
+    end
     return true
+end
+
+function CM.salePlan(config,rows)
+    local plan,reserved,bySlot,byId={},{},{},{}
+    for _,row in ipairs(rows)do
+        if row.slot~=nil and row.model_id and not CM.blocked(row,true)then
+            bySlot[row.slot]=row
+            local pool=byId[row.model_id] or {}
+            byId[row.model_id]=pool;pool[#pool+1]=row
+        end
+    end
+    local function take(job,row)
+        if not row or reserved[row.slot] or row.model_id~=job.id or not CM.sameVariant(job.cfg,row) then return false end
+        reserved[row.slot]=true
+        job.rows[#job.rows+1]=row
+        return true
+    end
+    -- Reserve all surviving original positions before allocating replacements.
+    for i,cfg in ipairs(config)do
+        local id=tonumber(cfg.model_id or cfg.index)
+        if not id and cfg.name then
+            for _,it in ipairs(stock_items or {})do
+                if it.name==cfg.name then
+                    if id and id~=tonumber(it.model_id) then id=nil;break end
+                    id=tonumber(it.model_id)
+                end
+            end
+        end
+        local job={id=id,cfg=cfg,rows={}}
+        plan[i]=job
+        take(job,bySlot[tonumber(cfg.source_slot)])
+    end
+    for _,job in ipairs(plan)do
+        if #job.rows==0 then
+            local pool=byId[job.id] or {}
+            local variant=false
+            for _,row in ipairs(pool)do
+                if CM.sameVariant(job.cfg,row)then variant=true end
+                if take(job,row)then break end
+            end
+            if #pool>0 and not variant then job.mismatch=true end
+        end
+    end
+    -- Only group entries without a saved slot may consume remaining stacks.
+    for _,job in ipairs(plan)do
+        if job.cfg.source_slot==nil and job.cfg.use_max then
+            for _,row in ipairs(byId[job.id] or {})do take(job,row)end
+        end
+    end
+    return plan
 end
 
 CM.locks=readJsonFromDisk(ROOT_DIR..'cm_locks.json')
@@ -3203,9 +3260,10 @@ function processSellingCoroutine()
     wait(1000) 
     
     local items_exhibited = 0
-    local usedSlots = {}
-    
-    for i, config_item in ipairs(selling.config or sell_cfg) do
+    local mismatch=0
+    local plan=CM.salePlan(selling.config or sell_cfg,selling.available_items)
+    for i,job in ipairs(plan)do
+        local config_item=job.cfg
         if not isCurrentSale() then 
             sampAddChatMessage("{FF0000}| {FFFF00} Central Market {FFFFFF}Выставление принудительно остановлено!", -1)
             break 
@@ -3213,26 +3271,8 @@ function processSellingCoroutine()
         
         local display_name = config_item.name and tostring(config_item.name) or "Неизвестный товар"
         
-        local target_model_id = tonumber(config_item.model_id)
-        if not target_model_id then
-            for _, inv_item in ipairs(stock_items) do
-                if inv_item.name == config_item.name then
-                    target_model_id = tonumber(inv_item.model_id)
-                    break
-                end
-            end
-        end
-        
-        local matched_slots = {}
-        if target_model_id then
-            for _, available in ipairs(selling.available_items) do
-                if available.model_id == target_model_id and not usedSlots[available.slot] and not CM.blocked(available,true) and CM.sameVariant(config_item,available) then
-                    table.insert(matched_slots, available)
-                    if not config_item.use_max then break end
-                end
-            end
-        end
-        
+        local target_model_id,matched_slots=job.id,job.rows
+        if job.mismatch then mismatch=mismatch+1 end
         if #matched_slots > 0 then
             for _, match in ipairs(matched_slots) do
                 if not isCurrentSale() then break end
@@ -3255,7 +3295,7 @@ function processSellingCoroutine()
                 
                 sampAddChatMessage("Выставляем: " .. display_name, -1)
                 
-                usedSlots[match.slot]=true
+                live.source_slot=match.slot
                 selling.clickedSlot={slot=match.slot,item=match.model_id,amount=match.amount,available=match.available,blackout=match.blackout,is_use=match.is_use,hold=match.hold}
                 if not sendMobileCEFClick(match.slot, match.model_id, match.amount)then
                     CM.fail(selling,'Не отправлен клик по слоту '..match.slot..'.')
@@ -3285,7 +3325,7 @@ function processSellingCoroutine()
     end
     
     if isCurrentSale() then
-        if skipped>0 then sampAddChatMessage('Пропущено позиций: '..skipped..'. Проверьте слоты и доступность.',-1) end
+        if skipped>0 then sampAddChatMessage('Пропущено: '..skipped..'. Не совпали характеристики: '..mismatch..'. Нет свободного слота с товаром: '..(skipped-mismatch)..'.',-1) end
         selling.stage = 'closing'
         sampAddChatMessage("{FF0000}| {FFFF00} Central Market {FFFFFF}Закрытие меню лавки...", -1)
         
