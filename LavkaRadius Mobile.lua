@@ -1,6 +1,6 @@
 script_name('Lavka Radius Mobile')
 script_author('Edward')
-script_version('1.5')
+script_version('1.7')
 
 require 'lib.moonloader'
 pcall(require, 'RakLua')
@@ -55,6 +55,7 @@ local function resetWorld()
 end
 local function setActive(value, reason)
     active = value
+    if value then cefModals,cefView={},false end
     resetWorld()
     lastUpdate, lastFrameTime = -100, nowSeconds()
     msg(value and 'Включён. Радиус лавок: 5 метров.' or (reason or 'Выключён.'))
@@ -431,13 +432,19 @@ local function drawPlacementOverlay(dl,sw,sh,inside,alpha)
     dl:AddText(imgui.ImVec2(x+20*scale,y+51*scale),imColor(180,180,190,math.floor(alpha*255)),sub)
     if font then imgui.PopFont() end
 end
-local function uiBusy()
-    if cefView or next(cefModals) then return true end
+local function uiBusyReason()
+    -- CEF-состояния учитываем только при активном курсоре сервера: иначе залипший флаг блокирует отрисовку навсегда.
+    if cefCursor and cefView then return 'cefView' end
+    if cefCursor and next(cefModals) then return 'cefModal' end
     for _,name in ipairs({'isPauseMenuActive','sampIsDialogActive','sampIsChatInputActive'}) do
-        if type(_G[name])=='function' and _G[name]() then return true end
+        if type(_G[name])=='function' then
+            local ok,res=pcall(_G[name])
+            if ok and res then return name end
+        end
     end
-    return false
+    return nil
 end
+local function uiBusy() return uiBusyReason()~=nil end
 local frame=imgui.OnFrame(function() return active and validPed() and not uiBusy() end,function(self)
     self.HideCursor, self.LockPlayer = true,false
     diag.frames=diag.frames+1
@@ -561,7 +568,7 @@ function main()
     sampRegisterChatCommand('lrdiag',function()
         msg(('1.5-autoff | объектов: %d | моделей лавок: %d | координат: %d | исключено: %d'):format(diag.objects,diag.hits,diag.coords,diag.excluded))
         msg(('Событий создания: %d | удаления: %d | лавок в RPC-кэше: %d'):format(streamStats.created,streamStats.destroyed,diag.rpc or 0))
-        msg(('Зон: %d | на экране: %d | кадров: %d | меню: %s | ped: %s'):format(#cachedBuiltZones,diag.projected,diag.frames,tostring(uiBusy()),tostring(pedHandle())))
+        msg(('Зон: %d | на экране: %d | кадров: %d | блок: %s | ped: %s'):format(#cachedBuiltZones,diag.projected,diag.frames,tostring(uiBusyReason()),tostring(pedHandle())))
         msg(('Пересчётов геометрии: %d | нативная отрисовка: %s'):format(diag.builds or 0,tostring(nativeFill~=nil)))
         if validPed() then
             local px,py=getCharCoordinates(pedHandle())
