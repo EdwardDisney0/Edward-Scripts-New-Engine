@@ -1,6 +1,21 @@
 {
   "scripts": [
     {
+      "name": "SkinControl",
+      "file": "SkinControl Mobile-By Edward.lua",
+      "description": "Примерка скинов, избранное и жёлтые характеристики",
+      "author": "Edward",
+      "version": "1.3.2",
+      "install_type": "moonloader",
+      "telegram": "https://t.me/edward_scripts",
+      "status": "0",
+      "delete": "false",
+      "info": "Откройте меню командой /ss или /skinmenu.\n\n• Поиск скинов по названию и ID\n• 965 встроенных миниатюр\n• Карточки с жёлтыми характеристиками\n• Избранное и просмотр скинов ближайших игроков\n• Сохранение выбранного скина для респавна\n• Настройка размера меню, цвета и отображения картинок\n\nСмена внешности видна только на вашем устройстве и зависит от поддержки клиента.",
+      "hashtags": "#скины #внешность",
+      "image": "",
+      "old_file": ""
+    },
+    {
       "name": "Auto Upgrade Cards",
       "file": "Auto Upgrade Cards New-Engine.lua",
       "description": "Автоматическое улучшение видеокарт со статистикой и историей",
