@@ -1,6 +1,6 @@
 script_name('Box Opener')
 script_author('Edward')
-script_version('4.2')
+script_version('4.3')
 
 local imgui    = require 'mimgui'
 local ffi      = require 'ffi'
@@ -10,13 +10,18 @@ encoding.default = 'CP1251'
 u8 = encoding.UTF8
 
 
-local IS_MOBILE = (type(isMonetLoader) == 'function' and isMonetLoader() and true) or (MONET_VERSION ~= nil)
+local IS_MOBILE = ffi.os == 'Linux' or (type(isMonetLoader) == 'function' and isMonetLoader() and true) or (MONET_VERSION ~= nil)
 
 
 local function scoreboardOpen()  return type(sampIsScoreboardOpen)  == 'function' and sampIsScoreboardOpen()  or false end
 local function pauseActive()     return type(isPauseMenuActive)     == 'function' and isPauseMenuActive()     or false end
 local function chatInputActive() return type(sampIsChatInputActive) == 'function' and sampIsChatInputActive() or false end
 local function fileExists(p)
+    if type(doesFileExist)=='function' then
+        local ok,v=pcall(doesFileExist,p)
+        if ok and (v==true or v==1) then return true end
+    end
+    if not io or not io.open then return false end
     local f = io.open(p, 'rb')
     if f then f:close(); return true end
     return false
@@ -30,6 +35,7 @@ local resX, resY   = getScreenResolution()
 
 
 local LW, LH = 1035, 618
+if resX<1 or resY<1 then resX,resY=1920,1080 end
 local S = IS_MOBILE and math.min(resX / (LW + 40), resY / (LH + 70))
          or math.min(1.0, resX / (LW + 60), resY / (LH + 60))
 local function sc(v) return math.floor(v * S + 0.5) end
@@ -545,7 +551,7 @@ local function sendMobileCEF(iface, f1, f2, str)
         else error('нет функции отправки пакета') end
     end)
     raknetDeleteBitStream(bs)
-    if not okS then pcall(sampAddChatMessage, '{FF5555}[Box Opener] Ошибка отправки пакета: ' .. tostring(errS), -1) end
+    if not okS then pcall(sampAddChatMessage, '{FF0000}| {FFFFFF}Box Opener Ошибка отправки пакета: ' .. '{C0C0C0}'..tostring(errS)..' {FF0000}By {00FFFF}Edward', -1) end
 end
 
 
@@ -688,7 +694,7 @@ function UI.U32(c, a) return imgui.ColorConvertFloat4ToU32(UI.V4(c, a)) end
 
 UI.ts       = {}      
 UI.scrolled = false   
-UI.warm     = 4       
+UI.warm     = IS_MOBILE and 0 or 4       
 UI.needCenter = true
 
 UI.warmOpen = imgui.new.bool(true)
@@ -1726,10 +1732,10 @@ imgui.OnInitialize(function()
     local pBold, pReg, pSign
     if IS_MOBILE then
         local wd = getWorkingDirectory()
-        pBold = firstExisting({wd..'/resource/fonts/arialbd.ttf', wd..'/resource/fonts/arial.ttf',
+        pBold = firstExisting({wd..'/resource/fonts/arialbd.ttf', wd..'/resource/fonts/arial.ttf',wd..'/lib/mimgui/trebucbd.ttf',
             '/system/fonts/Roboto-Bold.ttf', '/system/fonts/NotoSans-Bold.ttf', '/system/fonts/DroidSans-Bold.ttf',
             '/system/fonts/Roboto-Regular.ttf', '/system/fonts/NotoSans-Regular.ttf', '/system/fonts/DroidSans.ttf'})
-        pReg  = firstExisting({wd..'/resource/fonts/arial.ttf',
+        pReg  = firstExisting({wd..'/resource/fonts/arial.ttf',wd..'/lib/mimgui/trebucbd.ttf',
             '/system/fonts/Roboto-Regular.ttf', '/system/fonts/NotoSans-Regular.ttf', '/system/fonts/DroidSans.ttf'}) or pBold
         pSign = firstExisting({wd..'/resource/fonts/segoesc.ttf'})
     else
@@ -1755,11 +1761,25 @@ imgui.OnInitialize(function()
     CI.load()
 end)
 
-imgui.OnFrame(
-    function() return (renderWindow[0] or UI.warm > 0) and not pauseActive() and not scoreboardOpen() end,
+local boxFrame=imgui.OnFrame(
+    function()
+        if IS_MOBILE then return renderWindow[0] end
+        return (renderWindow[0] or UI.warm > 0) and not pauseActive() and not scoreboardOpen()
+    end,
     function(player)
-        if not F.main then return end
-        player.HideCursor = imgui.IsMouseDown(1)
+        if not F.main then
+            F.main=imgui.GetFont()
+            F.small,F.head,F.title=F.main,F.main,F.main
+        end
+        if IS_MOBILE then
+            player.HideCursor=true
+            local w,h=getScreenResolution()
+            if w>0 and h>0 and (w~=resX or h~=resY) then
+                resX,resY=w,h
+                S=math.min(w/(LW+40),h/(LH+70))
+                UI.needCenter=true
+            end
+        else player.HideCursor=imgui.IsMouseDown(1) end
 
         local warming = (not renderWindow[0]) and UI.warm > 0
         local anyDown = false
@@ -1805,6 +1825,8 @@ imgui.OnFrame(
         imgui.End()
     end
 )
+
+if IS_MOBILE and boxFrame then boxFrame.HideCursor=true end
 
 function doStartScan()
     UI.dChest              = nil
@@ -1866,18 +1888,21 @@ end
 function main()
     while not isSampAvailable() do wait(0) end
 
-    openLog = loadLog()
-    loadCfg()
+    local okLog,items=pcall(loadLog)
+    openLog=okLog and type(items)=='table' and items or {}
+    pcall(loadCfg)
     sms('Загружено записей из лога: {C0C0C0}'..#openLog)
 
     sampAddChatMessage('{FF0000}| {FFFFFF}Box Opener {FFFFFF}загружен {C0C0C0}/box {FF0000}By {00FFFF}Edward', 0xFFFFFF)
-    setupDialogHandler()
-
     sampRegisterChatCommand('box', function()
         renderWindow[0] = not renderWindow[0]
+        if renderWindow[0] then
+            UI.needCenter,UI.lockPos,UI.warm=true,nil,0
+        end
     end)
 
     
+    setupDialogHandler()
     sampRegisterChatCommand('boxtx', function(arg)
         local n = tonumber(arg)
         if n and n >= 1 and n <= #txLayouts() then
@@ -1990,7 +2015,8 @@ function main()
     end
 end
 
-function onWindowMessage(msg, wparam, lparam)   
+function onWindowMessage(msg, wparam, lparam)
+    if IS_MOBILE then return end   
     if (msg==0x100 or msg==0x101) and wparam==0x1B
     and renderWindow[0]
     and not pauseActive()
@@ -2004,7 +2030,7 @@ function onWindowMessage(msg, wparam, lparam)
 end
 
 function sms(text)
-    sampAddChatMessage('{FF0000}| {FFFFFF}Box Opener {C0C0C0}'..text, 0xFFFFFF)
+    sampAddChatMessage('{FF0000}| {FFFFFF}Box Opener '..text..' {FF0000}By {00FFFF}Edward', 0xFFFFFF)
 end
 
 function imgui.DarkTheme()

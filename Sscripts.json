@@ -217,7 +217,7 @@
       "file": "Box OpenerNew-Engine.lua",
       "description": "Массовое открытие ларцов и ящиков из инвентаря",
       "author": "Edward",
-      "version": "1.0",
+      "version": "4.3",
       "install_type": "moonloader",
       "telegram": "https://t.me/edward_scripts",
       "status": "0",
