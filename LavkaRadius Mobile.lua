@@ -1,6 +1,6 @@
 script_name('Lavka Radius Mobile')
 script_author('Edward')
-script_version('1.5')
+script_version('2.1')
 
 require 'lib.moonloader'
 pcall(require, 'RakLua')
@@ -17,15 +17,12 @@ end
 local okEvents,sampev=pcall(require,'samp.events')
 if not okEvents then okEvents,sampev=pcall(require,'lib.samp.events') end
 local streamedObjects={}
-local streamStats={created=0,destroyed=0}
 local waitingStream=false
 local geometryDirty=true
 encoding.default = 'CP1251'
 local u8 = encoding.UTF8
 
-local active, cefCursor = false, false
-local cefModals, cefView = {}, false
-local diag = {objects=0,hits=0,coords=0,excluded=0,frames=0,projected=0,lastError=''}
+local active=false
 local RADIUS, DEFAULT_OFFSET, UPDATE_INTERVAL = 5.0, 1.5, 0.5
 local COL_FILL_NORMAL, COL_FILL_INSIDE = 0x2DFF8000, 0x2D0000FF
 local COL_BORDER = 0xFFFFFFFF
@@ -36,7 +33,9 @@ local overlayAlpha, lastFrameTime, lastUpdate = 0, 0, 0
 local buildAllZones
 
 local function msg(text)
-    sampAddChatMessage('{FF8000}[LavkaRadius] {FFFFFF}' .. u8:decode(text), -1)
+    local body=u8:decode(text)
+    if #body>76 then body=body:sub(1,73)..'...' end
+    sampAddChatMessage('{FF0000}| {FFFFFF}LavkaRadius '..body..' {FF0000}By {00FFFF}Edward',-1)
 end
 local function nowSeconds()
     return type(getGameTimer) == 'function' and getGameTimer() / 1000 or os.clock()
@@ -57,7 +56,7 @@ local function setActive(value, reason)
     active = value
     resetWorld()
     lastUpdate, lastFrameTime = -100, nowSeconds()
-    msg(value and 'Включён. Радиус лавок: 5 метров.' or (reason or 'Выключён.'))
+    msg(value and 'Включён {C0C0C0}5 м' or (reason or 'Выключён.'))
 end
 local function dist2d_sq(x1, y1, x2, y2)
     return (x1-x2)^2 + (y1-y2)^2
@@ -65,7 +64,7 @@ end
 local LAVKA_MODELS = {
     [5894]  = { angle = -90              },
     [1342]  = { angle = 0                },
-    [15187] = { angle = 0                }, -- Market stall shown in the mobile screenshot.
+    [15187] = { angle = 0                },
     [16656] = { angle = 90               },
     [6494]  = { angle = -90, offset = 1.2 },
     [6495]  = { angle = -90, offset = 1.2 },
@@ -80,12 +79,9 @@ local LAVKA_MODELS = {
     [1796]  = { angle = -90              },
     [17712] = { angle = 90               },
 	[14140] = { angle = 90               },
-	
+
 }
 
-
--- Standard SA-MP dialog 8 is rendered by the game's CEF skin.
--- Test both server CP1251 and UTF-8; the visual caption may be uppercased.
 local shopNameTitles={}
 for _,title in ipairs({'Название лавки','НАЗВАНИЕ ЛАВКИ','название лавки'})do
     shopNameTitles[#shopNameTitles+1]=title
@@ -104,18 +100,14 @@ local function isShopNameDialog(id,title,text)
     end
     return false
 end
--- Keep server object positions even if the Android object enumeration is unavailable.
--- These callbacks observe the normal stream; they do not change or block RPCs.
 if okEvents then
     function sampev.onShowDialog(id,style,title,button1,button2,text)
         if active and isShopNameDialog(id,title,text) then
             waitingStream=false
             setActive(false,'Выключён: открыто название установленной лавки.')
         end
-        -- Observe only: leave the dialog and Central Market's response intact.
     end
     function sampev.onCreateObject(id,data)
-        streamStats.created=streamStats.created+1
         if streamedObjects[id] then geometryDirty=true end
         streamedObjects[id]=nil
         if type(data)~='table' or not LAVKA_MODELS[data.modelId] then return end
@@ -127,7 +119,7 @@ if okEvents then
             streamedObjects[id]={model=data.modelId,x=pos.x,y=pos.y,z=pos.z,heading=rot and rot.z or 0}
         end
     end
-    function sampev.onDestroyObject(id) streamStats.destroyed=streamStats.destroyed+1;if streamedObjects[id] then geometryDirty=true;streamedObjects[id]=nil end end
+    function sampev.onDestroyObject(id) if streamedObjects[id] then geometryDirty=true;streamedObjects[id]=nil end end
     function sampev.onSetObjectPosition(id,pos)
         local o=streamedObjects[id]
         if o and (o.x~=pos.x or o.y~=pos.y or o.z~=pos.z) then o.x,o.y,o.z=pos.x,pos.y,pos.z;geometryDirty=true end
@@ -201,7 +193,6 @@ local function clipByHalfplane(poly, lpx, lpy, nx, ny)
     return result
 end
 
--- The same 48 tangent half-planes as v1.3, constructed once instead of per stall.
 local CIRCLE_SEGS=48
 local OUTER_RADIUS=RADIUS/math.cos(math.pi/CIRCLE_SEGS)
 local circle={}
@@ -218,7 +209,6 @@ local function buildVoronoiZone(lav)
         if other~=lav then
             local dx,dy=cx-other.cx,cy-other.cy
             local ds=dx*dx+dy*dy
-            -- A farther bisector cannot cut any point in this radius.
             if ds>0.000001 and ds<=NEIGHBOR_SQ then
                 local length=math.sqrt(ds)
                 poly=clipByHalfplane(poly,(cx+other.cx)/2,(cy+other.cy)/2,dx/length,dy/length)
@@ -230,20 +220,16 @@ local function buildVoronoiZone(lav)
 end
 buildAllZones = function()
     cachedBuiltZones = {}
-    diag.builds=(diag.builds or 0)+1
     for _, lav in ipairs(lavkas) do
         local zone = buildVoronoiZone(lav)
         table.insert(cachedBuiltZones, { lav = lav, zone = zone })
     end
 end
 
-
 local function updateLavkas()
     if not validPed() then resetWorld();return end
     if not geometryDirty then return end
     local nextLavkas={}
-    -- Proven by LavkaProbe: the RPC contains the real model, position and rotation.
-    -- No 3D-text lookup and no native object handles are needed.
     for id,o in pairs(streamedObjects) do
         local cfg=LAVKA_MODELS[o.model]
         if cfg then
@@ -255,13 +241,11 @@ local function updateLavkas()
     end
     table.sort(nextLavkas,function(a,b)return a.id<b.id end)
     lavkas,cachedScreenZones=nextLavkas,{}
-    diag.objects,diag.hits,diag.coords,diag.excluded=#lavkas,#lavkas,#lavkas,0
-    diag.native,diag.samp,diag.rpc=0,0,#lavkas
     buildAllZones()
     geometryDirty=false
     if waitingStream and #lavkas>0 then
         waitingStream=false
-        msg(('Объекты лавок получены: %d. Зоны включены.'):format(#lavkas))
+        msg(('Лавок загружено {C0C0C0}%d'):format(#lavkas))
     end
 end
 local function applyAlpha(color, alpha)
@@ -281,9 +265,9 @@ local function project(x,y,z)
             local sx,sy,depth,visible
             if type(a)=='boolean' then visible,sx,sy,depth=a,b,c,d
             else sx,sy,depth=a,b,c end
-            if type(sx)=='number' and type(sy)=='number'
+            if type(sx)=='number' and type(sy)=='number' and (sx~=0 or sy~=0)
                 and ((type(depth)=='number' and depth>0.0001) or (depth==nil and visible~=false)) then return sx,sy end
-            if type(depth)=='number' and depth<=0 then return end
+
         end
     end
     if type(convert3DCoordsToScreen)=='function' then
@@ -291,19 +275,71 @@ local function project(x,y,z)
         if ok then
             if type(a)=='boolean' then
                 if a and type(b)=='number' and type(c)=='number' then return b,c end
-            elseif type(a)=='number' and type(b)=='number' then return a,b end
+            elseif type(a)=='number' and type(b)=='number' and (a~=0 or b~=0) then return a,b end
         end
     end
 end
-local function cameraPlane()
-    if type(getActiveCameraCoordinates)~='function' or type(getActiveCameraPointAt)~='function' then return end
-    local cx,cy,cz=getActiveCameraCoordinates()
-    local tx,ty,tz=getActiveCameraPointAt()
+local fallback
+local function finite(v) return type(v)=='number' and v==v and math.abs(v)<1e8 end
+local function floorProjection(fn,px,py,sw,sh,r)
+    if type(fn)~='function' then return end
+    local function sample(x,y)
+        local ok,a,b,c=pcall(fn,px+x*r,py+y*r,frozenZ)
+        if not ok then return end
+        if type(a)=='boolean' then a,b=b,c end
+        if finite(a) and finite(b) and (a~=0 or b~=0) and math.abs(a)<3*sw and math.abs(b)<3*sh then return a,b end
+    end
+    local x0,y0=sample(-1,-1)
+    local x1,y1=sample(1,-1)
+    local x2,y2=sample(1,1)
+    local x3,y3=sample(-1,1)
+    if not (x0 and x1 and x2 and x3) then return end
+    local a,b,c=x1-x2,x3-x2,x0-x1+x2-x3
+    local d,e,f=y1-y2,y3-y2,y0-y1+y2-y3
+    local det=a*e-b*d
+    if math.abs(det)<1 then return end
+    local g,h=(c*e-b*f)/det,(a*f-c*d)/det
+    local ax,bx=x1*(1+g)-x0,x3*(1+h)-x0
+    local ay,by=y1*(1+g)-y0,y3*(1+h)-y0
+    local base=1+(g+h)*0.5
+    if base<=0 or math.min(1+g,1+h,1+g+h)<=0 then return end
+    local function transform(x,y)
+        local u,v=0.5+(x-px)/(2*r),0.5+(y-py)/(2*r)
+        local w=1+g*u+h*v
+        if w<0.01*base then return end
+        return (ax*u+bx*v+x0)/w,(ay*u+by*v+y0)/w
+    end
+    local mx,my=sample(0,0)
+    local sx,sy=transform(px,py)
+    if not mx or not finite(sx) or not finite(sy) or dist2d_sq(mx,my,sx,sy)>16 then return end
+    local nx,ny=g/(2*r*base),h/(2*r*base)
+    local n2=nx*nx+ny*ny
+    if n2<1e-12 then return transform end
+    return transform,{x=px-0.97*nx/n2,y=py-0.97*ny/n2,nx=nx,ny=ny,extent=OUTER_RADIUS*math.sqrt(n2)}
+end
+local function cameraPlane(sw,sh)
+    fallback=nil
+    local ok,cx,cy,cz=pcall(getActiveCameraCoordinates)
+    local good,tx,ty,tz=pcall(getActiveCameraPointAt)
+    if not ok or not good or not (finite(cx) and finite(cy) and finite(cz) and finite(tx) and finite(ty) and finite(tz)) then return end
     local fx,fy,fz=tx-cx,ty-cy,tz-cz
     local length=math.sqrt(fx*fx+fy*fy+fz*fz)
     if length<0.0001 then return end
     fx,fy,fz=fx/length,fy/length,fz/length
     local horizontal=fx*fx+fy*fy
+    if horizontal>1e-8 then
+        local got,fov=pcall(getCameraFov)
+        if not got or not finite(fov) or fov<10 or fov>160 then fov=70 end
+        local focal=sw*0.5/math.tan(math.rad(fov)*0.5)
+        local h=math.sqrt(horizontal)
+        fallback=function(x,y,z)
+            x,y,z=x-cx,y-cy,z-cz
+            local along=x*fx+y*fy
+            local depth=along+z*fz
+            if depth<0.01 then return end
+            return sw/2+focal*(x*fy-y*fx)/(h*depth),sh/2-focal*(z*h-along*fz/h)/depth
+        end
+    end
     local offset=0.15-(frozenZ-cz)*fz
     if horizontal<1e-8 then return {empty=offset>0} end
     return {x=cx+offset*fx/horizontal,y=cy+offset*fy/horizontal,nx=fx,ny=fy,
@@ -339,9 +375,9 @@ local function screenClip(points,count,axis,bound,direction,out)
     end
     return n
 end
-local function rebuildScreenZones()
+local function renderZones(project,plane)
     local sw,sh=getScreenResolution()
-    local plane=cameraPlane() -- Read camera coordinates once per frame, not per stall.
+
     local visible=0
     for _,entry in ipairs(cachedBuiltZones) do
         local world=clipToCamera(entry,plane)
@@ -386,6 +422,19 @@ local function rebuildScreenZones()
     end
     for i=visible+1,#cachedScreenZones do cachedScreenZones[i]=nil end
 end
+local function rebuildScreenZones(px,py)
+    local sw,sh=getScreenResolution()
+    local camera=cameraPlane(sw,sh)
+    renderZones(project,camera)
+    if #cachedScreenZones>0 or #cachedBuiltZones==0 then return end
+    for i=1,2 do
+        local r=i==1 and 0.8 or 0.25
+        local fn,plane=floorProjection(convert3DCoordsToScreenEx,px,py,sw,sh,r)
+        if not fn then fn,plane=floorProjection(convert3DCoordsToScreen,px,py,sw,sh,r) end
+        if fn then renderZones(fn,plane);return end
+    end
+    if fallback then renderZones(fallback,camera) end
+end
 local font, glyphRanges, fontConfig
 local russianFont=false
 local function screenScale()
@@ -397,7 +446,7 @@ imgui.OnInitialize(function()
     glyphRanges=atlasIO.Fonts:GetGlyphRangesCyrillic()
     fontConfig=imgui.ImFontConfig()
     for _,path in ipairs({getWorkingDirectory()..'/lib/mimgui/trebucbd.ttf','/system/fonts/Roboto-Regular.ttf'}) do
-        local f=io.open(path,'rb')
+        local f=io and io.open and io.open(path,'rb')
         if f then
             f:close()
             font=atlasIO.Fonts:AddFontFromFileTTF(path,24*screenScale(),fontConfig,glyphRanges)
@@ -431,16 +480,8 @@ local function drawPlacementOverlay(dl,sw,sh,inside,alpha)
     dl:AddText(imgui.ImVec2(x+20*scale,y+51*scale),imColor(180,180,190,math.floor(alpha*255)),sub)
     if font then imgui.PopFont() end
 end
-local function uiBusy()
-    if cefView or next(cefModals) then return true end
-    for _,name in ipairs({'isPauseMenuActive','sampIsDialogActive','sampIsChatInputActive'}) do
-        if type(_G[name])=='function' and _G[name]() then return true end
-    end
-    return false
-end
-local frame=imgui.OnFrame(function() return active and validPed() and not uiBusy() end,function(self)
+local frame=imgui.OnFrame(function() return active and validPed() end,function(self)
     self.HideCursor, self.LockPlayer = true,false
-    diag.frames=diag.frames+1
     local ped=pedHandle()
     local px,py,pz=getCharCoordinates(ped)
     local grounded=true
@@ -452,8 +493,7 @@ local frame=imgui.OnFrame(function() return active and validPed() and not uiBusy
     local now=nowSeconds()
     local dt=math.max(0,math.min(0.1,now-lastFrameTime))
     lastFrameTime=now
-    rebuildScreenZones()
-    diag.projected=#cachedScreenZones
+    rebuildScreenZones(px,py)
     local inside=getPlayerInsideLav()
     local near=false
     for _,lav in ipairs(lavkas) do
@@ -463,10 +503,8 @@ local frame=imgui.OnFrame(function() return active and validPed() and not uiBusy
     local sw,sh=getScreenResolution()
     imgui.SetNextWindowPos(imgui.ImVec2(0,0))
     imgui.SetNextWindowSize(imgui.ImVec2(sw,sh))
-    -- Transparent render window; NoInputs leaves touch controls to the game.
     imgui.Begin('##LavkaRadiusMobileOverlay',nil,bit.bor(197120,1,2,4,8,16,32,128,256,4096,8192))
     local dl=imgui.GetWindowDrawList()
-    -- Edwardmod's mobile binding expects 1-based Lua point tables and integer flags.
     for _,zone in ipairs(cachedScreenZones) do
         local selected=zone.lav==inside
         local alpha=selected and 1 or calcFadeAlpha(math.sqrt(dist2d_sq(px,py,zone.lav.cx,zone.lav.cy)))
@@ -504,31 +542,12 @@ local function onPacket(id,bs)
     if id~=220 then return end
     local text=readCef(bs)
     if type(text)~='string' then return end
-    if text:find('cef.toggleServerCursor',1,true) then
-        local cursor=text:match('%[%s*(%a+)%s*,')
-        if cursor=='true' or cursor=='false' then
-            cefCursor=cursor=='true'
-            if not cefCursor then cefModals,cefView={},false end
-        end
-    end
-    local uiPayload=text:match('`(%[.*%])`') or text:match("'(%[.*%])'")
-    local uiData=uiPayload and json.decode(uiPayload)
-    if type(uiData)=='table' then
-        if text:find('cef.modals.showModal',1,true) and type(uiData[1])=='string' then
-            cefModals[uiData[1]]=true
-        elseif text:find('cef.modals.closeModal',1,true) and type(uiData[1])=='string' then
-            cefModals[uiData[1]]=nil
-        elseif text:find('event.setActiveView',1,true) then
-            cefView=type(uiData[1])=='string' and uiData[1]~='null' and uiData[1]~=''
-        end
-    end
     if active and text:find('cef.addNotification',1,true) then
         local data=text:match('JSON%.stringify%((%[.*%])%)')
             or text:match('`(%[.*%])`') or text:match("'(%[.*%])'")
         local notices=data and json.decode(data)
         if type(notices)=='table' then
             for _,notice in ipairs(notices) do
-                -- Match the same installation notification as the PC version.
                 if type(notice)=='table' and notice.type~='error'
                     and type(notice.description)=='string' and notice.description:find('ALT',1,true) then
                     setActive(false,'Выключён (лавка поставлена).')
@@ -545,7 +564,7 @@ function main()
     sampRegisterChatCommand('lr',function()
         if not active then
             if not okEvents then msg('Не удалось загрузить samp.events для чтения объектов.');return end
-            if type(convert3DCoordsToScreenEx)~='function' and type(convert3DCoordsToScreen)~='function' then
+            if type(convert3DCoordsToScreenEx)~='function' and type(convert3DCoordsToScreen)~='function' and type(getActiveCameraCoordinates)~='function' then
                 msg('Загрузчик не предоставляет функции проекции на экран.');return
             end
         end
@@ -553,28 +572,11 @@ function main()
         waitingStream=active and next(streamedObjects)==nil
         if active then
             local ok,err=pcall(updateLavkas)
-            if not ok then diag.lastError=tostring(err);msg('Ошибка чтения объектов: '..diag.lastError) end
-            msg(('Найдено объектов лавок: %d. Диагностика: /lrdiag'):format(#lavkas))
-            if #lavkas==0 then msg('Ожидаю загрузку объектов: выйди с рынка и зайди обратно, не перезагружая скрипт.') end
+            if not ok then msg('Ошибка объектов {C0C0C0}'..tostring(err)) end
+            if #lavkas==0 then msg('Жду лавки. Выйди с рынка и зайди снова.') end
         end
     end)
-    sampRegisterChatCommand('lrdiag',function()
-        msg(('1.5-autoff | объектов: %d | моделей лавок: %d | координат: %d | исключено: %d'):format(diag.objects,diag.hits,diag.coords,diag.excluded))
-        msg(('Событий создания: %d | удаления: %d | лавок в RPC-кэше: %d'):format(streamStats.created,streamStats.destroyed,diag.rpc or 0))
-        msg(('Зон: %d | на экране: %d | кадров: %d | меню: %s | ped: %s'):format(#cachedBuiltZones,diag.projected,diag.frames,tostring(uiBusy()),tostring(pedHandle())))
-        msg(('Пересчётов геометрии: %d | нативная отрисовка: %s'):format(diag.builds or 0,tostring(nativeFill~=nil)))
-        if validPed() then
-            local px,py=getCharCoordinates(pedHandle())
-            local nearest,distance
-            for _,lav in ipairs(lavkas) do
-                local d=dist2d_sq(px,py,lav.x,lav.y)
-                if not distance or d<distance then nearest,distance=lav,d end
-            end
-            if nearest then msg(('Ближайший объект: ID %d | модель %d | %.1f м'):format(nearest.id,nearest.model,math.sqrt(distance))) end
-        end
-        if diag.lastError~='' then msg('Ошибка: '..diag.lastError) end
-    end)
-    msg('Mobile загружен. Включить/выключить: /lr | By Edward')
+    msg('Загружен {C0C0C0}/lr')
     while true do
         wait(100)
         if active then
@@ -583,8 +585,7 @@ function main()
                 local now=nowSeconds()
                 if now<lastUpdate or now-lastUpdate>=UPDATE_INTERVAL then
                     lastUpdate=now
-                    local ok,err=pcall(updateLavkas)
-                    if not ok then diag.lastError=tostring(err) end
+                    pcall(updateLavkas)
                 end
             end
         end
