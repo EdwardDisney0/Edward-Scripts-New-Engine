@@ -1,6 +1,9 @@
 local NewEngine=(function()
 local M={}
-local signatures={{rva=0x4EC820,hex='e80300aa290040f9000440f9091d00f9400000b4f8120014',crosshair=false},{rva=0x4EC770,hex='015440bd024c40bd004c00bd2820201e2484221e41000054',crosshair=false},{rva=0x911574,hex='a0f104bd6ab90ab921f504bd',crosshair=false},{rva=0x959774,hex='560d01f000fd4abd68fb81522809a872d48640f9',crosshair=false},{rva=0xD6C1D8,hex='fd7bbca9f85f01a9f65702a9f44f03a9fd030091c87c185328150034084c40f9',crosshair=true},{rva=0xB39548,hex='ec3b042d0cf6030fe2830091e3430091e4030191e5e30091e10314aa06008012ea27022dff2300f9ec1f00fd19cb0894',crosshair=true}}
+local profiles={
+{version="4.3.0",signatures={{rva=0x4EC820,hex='e80300aa290040f9000440f9091d00f9400000b4f8120014',crosshair=false},{rva=0x4EC770,hex='015440bd024c40bd004c00bd2820201e2484221e41000054',crosshair=false},{rva=0x911574,hex='a0f104bd6ab90ab921f504bd',crosshair=false},{rva=0x959774,hex='560d01f000fd4abd68fb81522809a872d48640f9',crosshair=false},{rva=0xD6C1D8,hex='fd7bbca9f85f01a9f65702a9f44f03a9fd030091c87c185328150034084c40f9',crosshair=true},{rva=0xB39548,hex='ec3b042d0cf6030fe2830091e3430091e4030191e5e30091e10314aa06008012ea27022dff2300f9ec1f00fd19cb0894',crosshair=true}},projection=0x4EC820,farClip=0x4EC770,cameraPointer=0x2B04108,sensitivity=0xE0F4F4,distance=0xE4F078,image=0xD6C1D8,crosshairTexture=0x3B40D70,screenWidth=0x44C4440,screenHeight=0x44C4444},
+{version="4.3.3",signatures={{rva=0x809240,hex='e80300aa290040f9000440f9091d00f9400000b4f9120014',crosshair=false},{rva=0x809190,hex='015440bd024c40bd004c00bd2820201e2484221e41000054',crosshair=false},{rva=0xFB2DC4,hex='8d2c00b02ce12839892c00b04b010fb96aee43b96b6b00d01f8d0171a0f90ebd6a8906b921fd0ebd',crosshair=false},{rva=0xFFBC5C,hex='561201d0001549bd68fb81522809a872d46e46f90008211e0101271e8866a852',crosshair=false},{rva=0x142071C,hex='fd7bbca9f85f01a9f65702a9f44f03a9fd030091c87c185328150034084c40f9',crosshair=true},{rva=0x11E15E4,hex='ec3b042d0cf6030fe2830091e3430091e4030191e5e30091e10314aa06008012ea27022dff2300f9ec1f00fd43fc0894',crosshair=true}},projection=0x809240,farClip=0x809190,cameraPointer=0x3245CD8,sensitivity=0x1543EFC,distance=0x1583E90,image=0x142071C,crosshairTexture=0x42889F0,screenWidth=0x4C146C0,screenHeight=0x4C146C4}
+}
 local function finite(x)return type(x)=='number' and x==x and x~=math.huge and x~=-math.huge end
 local function clamp(x,a,b)if not finite(x)then return nil end;return math.max(a,math.min(b,x))end
 local function nativeAdapter()
@@ -95,6 +98,7 @@ function M.new(adapter)
         fogMode=0,fogStart=300,fogEnd=1200,crosshairEnabled=false,crosshairRendererActive=false,
         crosshairMenuOpen=false,crosshairReady=false,crosshairFrame=0,crosshairDraws=0,crosshairCurrent=nil,
         projectionCalls=0,farCalls=0,projectionChanges=0,farChanges=0}
+    local A=profiles[1]
     local hooks,originals,lastWrites={},{},{}
     local lastMapRefresh=0
     local crosshairHook
@@ -112,14 +116,14 @@ function M.new(adapter)
     local function mainCamera(camera)
         if not S.ready or not E then return false end
         local a=E.address(camera)
-        return a~=0 and a==E.ptr(E.base+0x2B04108) and E.range(a,0x64,'w')
+        return a~=0 and a==E.ptr(E.base+A.cameraPointer) and E.range(a,0x64,'w')
     end
     local function applyGlobals()
         if not S.ready then return end
         local base=E.base
-        if S.sensitivity then rememberWrite(base+0xE0F4F4,S.sensitivity,0.01,16)end
+        if S.sensitivity then rememberWrite(base+A.sensitivity,S.sensitivity,0.01,16)end
         if S.distance then
-            rememberWrite(base+0xE4F078,clamp(S.distance/600,0.01,4),0.01,16)
+            rememberWrite(base+A.distance,clamp(S.distance/600,0.01,4),0.01,16)
         end
     end
     local function fog(camera)
@@ -140,15 +144,15 @@ function M.new(adapter)
         if not S.ready or not S.crosshairEnabled or not S.crosshairRendererActive or S.crosshairMenuOpen then
             return original(context,texture,topLeft,bottomRight,uv1,uv2,tint)
         end
-        local nativeTexture=E.ptr(E.base+0x3B40D70)
+        local nativeTexture=E.ptr(E.base+A.crosshairTexture)
         if not nativeTexture or nativeTexture==0 or E.address(texture)~=nativeTexture then
             return original(context,texture,topLeft,bottomRight,uv1,uv2,tint)
         end
         local alpha=math.floor(tonumber(tint)/16777216)%256
         if alpha==0 then return original(context,texture,topLeft,bottomRight,uv1,uv2,tint)end
         local x,y=E.vector(topLeft);local x2,y2=E.vector(bottomRight)
-        local sw=E.integer and E.integer(E.base+0x44C4440) or 0
-        local sh=E.integer and E.integer(E.base+0x44C4444) or 0
+        local sw=E.integer and E.integer(E.base+A.screenWidth) or 0
+        local sh=E.integer and E.integer(E.base+A.screenHeight) or 0
         if not finite(x) or not finite(y) or not finite(x2) or not finite(y2)
             or sw<1 or sh<1 or math.max(math.abs(x),math.abs(x2))>sw*1.2 or math.max(math.abs(y),math.abs(y2))>sh*1.2 then
             return original(context,texture,topLeft,bottomRight,uv1,uv2,tint)
@@ -210,26 +214,39 @@ function M.new(adapter)
         if not E then return nil,S.error end
         local ok,why=E.refresh()
         if not ok then S.error=why;return nil,why end
+        local selected=nil
+        for _,candidate in ipairs(profiles)do
+            local valid=true
+            for _,entry in ipairs(candidate.signatures)do
+                if not entry.crosshair then
+                    local expected=entry.hex:gsub('..',function(h)return string.char(tonumber(h,16))end)
+                    if not E.range(E.base+entry.rva,#expected,'x') or E.bytes(E.base+entry.rva,#expected)~=expected then valid=false;break end
+                end
+            end
+            if valid then selected=candidate;break end
+        end
+        if not selected then S.error='Неподдерживаемая версия ядра: камера отключена для безопасности';return nil,S.error end
+        A=selected;S.engineVersion=A.version
         local crosshairVerified=true
         local startupError=nil
         S.modernImageVerified=false
         S.crosshairError=nil
-        for _,entry in ipairs(signatures)do
+        for _,entry in ipairs(A.signatures)do
             local expected=entry.hex:gsub('..',function(h)return string.char(tonumber(h,16))end)
             local actual=E.bytes(E.base+entry.rva,#expected)
             local matches=E.range(E.base+entry.rva,#expected,'x') and actual==expected
-            if entry.rva==0xD6C1D8 then S.modernImageVerified=matches end
+            if entry.rva==A.image then S.modernImageVerified=matches end
             if not matches then
-                local reason='Ядро не совпадает с проверенной версией 4.3.0: '..string.format('0x%X',entry.rva)
+                local reason='Ядро не совпадает с проверенной версией '..A.version..': '..string.format('0x%X',entry.rva)
                 if entry.crosshair then crosshairVerified=false;S.crosshairError=reason
                 else startupError=startupError or reason end
             end
         end
         if startupError then S.error=startupError;return nil,S.error end
-        local h,reason=E.hook(E.base+0x4EC820,'void (*)(void*, const float*)',S.projection)
+        local h,reason=E.hook(E.base+A.projection,'void (*)(void*, const float*)',S.projection)
         if not h then S.error=reason;return nil,reason end
         hooks[#hooks+1]=h
-        h,reason=E.hook(E.base+0x4EC770,'void (*)(void*, float)',S.farClip)
+        h,reason=E.hook(E.base+A.farClip,'void (*)(void*, float)',S.farClip)
         if not h then
             hooks[1].stop();S.error=reason;return nil,reason
         end
@@ -291,7 +308,7 @@ function M.new(adapter)
         if S.ready then applyGlobals()end
         local needImage=S.modernImageVerified and S.crosshairEnabled and S.crosshairRendererActive and S.crosshairReady
         if needImage and not crosshairHook and not imageInstallFailed then
-            local h,why=E.hook(E.base+0xD6C1D8,'void (*)(void*, void*, const float*, const float*, const float*, const float*, uint32_t)',S.image)
+            local h,why=E.hook(E.base+A.image,'void (*)(void*, void*, const float*, const float*, const float*, const float*, uint32_t)',S.image)
             if h then crosshairHook=h
             else S.crosshairReady=false;S.crosshairError=why;imageInstallFailed=true end
         elseif crosshairHook and not needImage then
@@ -606,7 +623,7 @@ function M.new(imgui,cfg,cb)
                 icon(item[1],27,y+14,21,c);text(61,y+15,item[2],18,c)
                 if clicked then U.tab=i end
             end
-            text(26,H-62,'Версия 4.6.1',14,C.muted);text(26,H-37,'Автор Edward',14,C.muted)
+            text(26,H-62,'Версия 4.6.2',14,C.muted);text(26,H-37,'Автор Edward',14,C.muted)
             text(240,28,'Настройки графики',31);text(240,71,'Камера и управление',17,C.muted)
             if hit('close',W-64,20,44,44)then cb.close()end
             icon('close',W-53,31,21,C.muted)
@@ -762,7 +779,7 @@ end)()
 script_name("Edward Vision")
 script_authors("Edward")
 script_description("Настройка камеры, соотношения сторон, дальности прорисовки и чувствительности прицела.")
-script_version("4.6.1")
+script_version("4.6.2")
 
 local imgui = require 'mimgui'
 local cjson = require 'cjson'
