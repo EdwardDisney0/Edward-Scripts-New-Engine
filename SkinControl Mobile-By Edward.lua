@@ -1,6 +1,6 @@
 script_name('SkinControl Mobile')
 script_author('Edward')
-script_version('1.3.2')
+script_version('1.3.3')
 -- Android / Rodina, NeoMLoader. UTF-8 source, CP1251 chat.
 local ui=require 'mimgui'
 local ffi=require 'ffi'
@@ -2347,13 +2347,30 @@ local function drawPic(s,x,y,size)
     if t then dl:AddImage(t,pt(x,y),pt(x+size,y+size)) return true end
 end
 local selected
-local lists={}
+local lists,views,lastQuery,catalogTab={},{},'',1
+local function stopDrag()
+    for _,state in pairs(lists) do
+        if type(state)=='table' then
+            state.active=false state.bar=false state.moved=false state.v=0
+        end
+    end
+    lists.scanned=nil
+end
 local function changeTab(n)
-    selected=nil lists={}
-    tab=n page=1 detail=nil target=nil query[0]=0
+    stopDrag()
+    detail=nil target=nil
+    if n==tab then return end
+    views[tab]={lists=lists,selected=selected,query=ffi.string(query)}
+    local view=views[n] or {}
+    tab=n page=1 lists=view.lists or {} selected=view.selected
+    lastQuery=view.query or ''
+    ffi.fill(query,128)
+    ffi.copy(query,lastQuery)
+    if n==1 or n==2 or n==4 then catalogTab=n end
 end
 local function close()
-    visible=false detail=nil target=nil lists={}
+    visible=false
+    stopDrag()
 end
 local function toggle()
     if visible then close() else visible=true end
@@ -2379,7 +2396,7 @@ local function listing()
     if tab<=2 then previousRows,previousKey,previousAll,previousStats=rows,key,all,stats end
     return rows
 end
-local lastQuery=''
+
 local accent,nav='8F4FF5',1
 local lilac='BD85FF'
 local function C(hex,a) return color(hex)-4278190080+math.floor(255*(a or 1))*16777216 end
@@ -2504,7 +2521,7 @@ local function side()
     card(232,10,858,640,panel,22)
     iconHanger(26,28,lilac,1)
     txt(80,26,'SKIN',ink,22) txt(80,51,'CONTROL',lilac,22)
-    txt(36,88,'Edward Scripts   v1.3.2',muted,14)
+    txt(36,88,'Edward Scripts   v1.3.3',muted,14)
     for i,t in ipairs(pages) do
         local y=126+(i-1)*70
         local hot=i==nav
@@ -2515,7 +2532,7 @@ local function side()
         elseif i==3 then iconPeople(34,y+18,col,1)
         else iconGear(35,y+18,col,1,hot and accent or panel) end
         txt(72,y+10,t[1],ink,16) txt(72,y+33,t[2],hot and 'F2E9FF' or muted,12)
-        if hit('nav'..i,22,y,188,62) then changeTab(({1,3,5,6})[i]) nav=i end
+        if hit('nav'..i,22,y,188,62) then changeTab(({catalogTab,3,5,6})[i]) nav=i end
     end
     card(22,535,188,102,tile,16)
     iconCrown(38,546,lilac,1)
@@ -2610,7 +2627,7 @@ local function grid()
             local x=546+(i-1)*176
             if tab==n then box(x+3,79,170,28,accent,11) end
             center(x,85,176,({'Все скины','Из игры','Жёлтые характеристики'})[i],ink,13)
-            if hit('seg'..n,x,73,176,40) then local t=target changeTab(n) target=t selected=nil end
+            if hit('seg'..n,x,73,176,40) then local t=target changeTab(n) target=t end
         end
     end
     input('query',468,116,393,query,'Поиск по ID или названию…')
@@ -2812,6 +2829,7 @@ ui.OnFrame(function()return ready and visible end,function()
     lilac=cfg.theme==1 and 'BD85FF' or 'DBD6EF'
     box(0,0,1100,660,'0B0916',24)
     side()
+    if not visible then ui.End() return end
     if detail then details(detail) elseif tab==6 then settings() elseif tab==5 then players() else grid() end
     ui.End()
 end)
