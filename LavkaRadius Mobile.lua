@@ -1,6 +1,6 @@
 script_name('Lavka Radius Mobile')
 script_author('Edward')
-script_version('1.7')
+script_version('1.5')
 
 require 'lib.moonloader'
 pcall(require, 'RakLua')
@@ -18,7 +18,6 @@ local okEvents,sampev=pcall(require,'samp.events')
 if not okEvents then okEvents,sampev=pcall(require,'lib.samp.events') end
 local streamedObjects={}
 local streamStats={created=0,destroyed=0}
-local seenModels={}
 local waitingStream=false
 local geometryDirty=true
 encoding.default = 'CP1251'
@@ -42,17 +41,7 @@ end
 local function nowSeconds()
     return type(getGameTimer) == 'function' and getGameTimer() / 1000 or os.clock()
 end
-local function pedHandle()
-    local p=rawget(_G,'PLAYER_PED') or rawget(_G,'playerPed')
-    if p and p~=0 and p~=-1 then return p end
-    if type(getPlayerChar)=='function' then
-        local h=rawget(_G,'PLAYER_HANDLE') or 0
-        local ok,c=pcall(getPlayerChar,h)
-        if ok and c and c~=0 and c~=-1 then return c end
-    end
-    if type(sampGetPlayerIdByCharHandle)=='function' then return nil end
-    return p
-end
+local function pedHandle() return rawget(_G, 'PLAYER_PED') or rawget(_G, 'playerPed') end
 local function validPed()
     local ped = pedHandle()
     if not ped or ped == 0 or ped == -1 then return false end
@@ -66,7 +55,6 @@ local function resetWorld()
 end
 local function setActive(value, reason)
     active = value
-    if value then cefModals,cefView={},false end
     resetWorld()
     lastUpdate, lastFrameTime = -100, nowSeconds()
     msg(value and 'Включён. Радиус лавок: 5 метров.' or (reason or 'Выключён.'))
@@ -130,9 +118,6 @@ if okEvents then
         streamStats.created=streamStats.created+1
         if streamedObjects[id] then geometryDirty=true end
         streamedObjects[id]=nil
-        if type(data)=='table' and data.modelId and data.position then
-            seenModels[id]={model=data.modelId,x=data.position.x,y=data.position.y,z=data.position.z,heading=data.rotation and data.rotation.z or 0}
-        end
         if type(data)~='table' or not LAVKA_MODELS[data.modelId] then return end
         local function attached(v) return v~=nil and v~=-1 and v~=65535 end
         if attached(data.attachToVehicleId) or attached(data.attachToObjectId) then return end
@@ -142,7 +127,7 @@ if okEvents then
             streamedObjects[id]={model=data.modelId,x=pos.x,y=pos.y,z=pos.z,heading=rot and rot.z or 0}
         end
     end
-    function sampev.onDestroyObject(id) seenModels[id]=nil;streamStats.destroyed=streamStats.destroyed+1;if streamedObjects[id] then geometryDirty=true;streamedObjects[id]=nil end end
+    function sampev.onDestroyObject(id) streamStats.destroyed=streamStats.destroyed+1;if streamedObjects[id] then geometryDirty=true;streamedObjects[id]=nil end end
     function sampev.onSetObjectPosition(id,pos)
         local o=streamedObjects[id]
         if o and (o.x~=pos.x or o.y~=pos.y or o.z~=pos.z) then o.x,o.y,o.z=pos.x,pos.y,pos.z;geometryDirty=true end
@@ -446,19 +431,13 @@ local function drawPlacementOverlay(dl,sw,sh,inside,alpha)
     dl:AddText(imgui.ImVec2(x+20*scale,y+51*scale),imColor(180,180,190,math.floor(alpha*255)),sub)
     if font then imgui.PopFont() end
 end
-local function uiBusyReason()
-    -- CEF-состояния учитываем только при активном курсоре сервера: иначе залипший флаг блокирует отрисовку навсегда.
-    if cefCursor and cefView then return 'cefView' end
-    if cefCursor and next(cefModals) then return 'cefModal' end
-    for _,name in ipairs({'sampIsDialogActive','sampIsChatInputActive'}) do
-        if type(_G[name])=='function' then
-            local ok,res=pcall(_G[name])
-            if ok and res then return name end
-        end
+local function uiBusy()
+    if cefView or next(cefModals) then return true end
+    for _,name in ipairs({'isPauseMenuActive','sampIsDialogActive','sampIsChatInputActive'}) do
+        if type(_G[name])=='function' and _G[name]() then return true end
     end
-    return nil
+    return false
 end
-local function uiBusy() return uiBusyReason()~=nil end
 local frame=imgui.OnFrame(function() return active and validPed() and not uiBusy() end,function(self)
     self.HideCursor, self.LockPlayer = true,false
     diag.frames=diag.frames+1
@@ -582,7 +561,7 @@ function main()
     sampRegisterChatCommand('lrdiag',function()
         msg(('1.5-autoff | объектов: %d | моделей лавок: %d | координат: %d | исключено: %d'):format(diag.objects,diag.hits,diag.coords,diag.excluded))
         msg(('Событий создания: %d | удаления: %d | лавок в RPC-кэше: %d'):format(streamStats.created,streamStats.destroyed,diag.rpc or 0))
-        msg(('Зон: %d | на экране: %d | кадров: %d | блок: %s | ped: %s'):format(#cachedBuiltZones,diag.projected,diag.frames,tostring(uiBusyReason()),tostring(pedHandle())))
+        msg(('Зон: %d | на экране: %d | кадров: %d | меню: %s | ped: %s'):format(#cachedBuiltZones,diag.projected,diag.frames,tostring(uiBusy()),tostring(pedHandle())))
         msg(('Пересчётов геометрии: %d | нативная отрисовка: %s'):format(diag.builds or 0,tostring(nativeFill~=nil)))
         if validPed() then
             local px,py=getCharCoordinates(pedHandle())
@@ -594,38 +573,6 @@ function main()
             if nearest then msg(('Ближайший объект: ID %d | модель %d | %.1f м'):format(nearest.id,nearest.model,math.sqrt(distance))) end
         end
         if diag.lastError~='' then msg('Ошибка: '..diag.lastError) end
-    end)
-    sampRegisterChatCommand('lrmodels',function()
-        local ped=pedHandle()
-        if not ped then msg('ped не найден');return end
-        local px,py=getCharCoordinates(ped)
-        local best={}
-        for _,o in pairs(seenModels) do
-            local d=math.sqrt(dist2d_sq(px,py,o.x,o.y))
-            if d<=15 then
-                local b=best[o.model]
-                if not b or d<b then best[o.model]=d end
-            end
-        end
-        local list={}
-        for m,d in pairs(best) do list[#list+1]={m=m,d=d} end
-        table.sort(list,function(a,b)return a.d<b.d end)
-        if #list==0 then msg('Объектов рядом (15 м) не видно. Перезайди на рынок при включённом скрипте.');return end
-        for i=1,math.min(12,#list) do
-            msg(('Модель %d | %.1f м%s'):format(list[i].m,list[i].d,LAVKA_MODELS[list[i].m] and ' | уже в списке' or ''))
-        end
-        msg('Добавить модель: /lradd ID [угол]')
-    end)
-    sampRegisterChatCommand('lradd',function(arg)
-        local id,ang=tostring(arg):match('^(%d+)%s*(-?%d*)')
-        if not id then msg('Использование: /lradd ID [угол 0/90/-90]');return end
-        LAVKA_MODELS[tonumber(id)]={angle=tonumber(ang) or 0}
-        local n=0
-        for oid,o in pairs(seenModels) do
-            if o.model==tonumber(id) then streamedObjects[oid]={model=o.model,x=o.x,y=o.y,z=o.z,heading=o.heading};n=n+1 end
-        end
-        geometryDirty=true
-        msg(('Модель %s добавлена (до перезагрузки скрипта), объектов: %d. Впиши её в LAVKA_MODELS, чтобы осталась.'):format(id,n))
     end)
     msg('Mobile загружен. Включить/выключить: /lr | By Edward')
     while true do
