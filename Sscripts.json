@@ -217,7 +217,7 @@
       "file": "Edward Climate Mobile.lua",
       "description": "Настройка и фиксация погоды и времени для мобильной версии",
       "author": "Edward",
-      "version": "1.1",
+      "version": "1.2",
       "install_type": "moonloader",
       "telegram": "https://t.me/edward_scripts",
       "status": "0",

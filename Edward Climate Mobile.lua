@@ -1,6 +1,6 @@
 script_name('Edward Climate Mobile')
 script_author('Edward')
-script_version('1.1')
+script_version('1.2')
 script_description('Edward Climate: persistent local weather and time for NeoMLoader')
 
 require 'lib.moonloader'
@@ -36,10 +36,11 @@ cfg.weather.lock=cfg.weather.lock==true
 -- Server values are captured from real RPCs, without accessing game memory.
 local actual={time=nil,weather=nil}
 local applying=false
+local refresh=true
 local interior=0
-local function msg(text)sampAddChatMessage('{FFDD90}[Edward Climate] {FFFFFF}'..u8:decode(text)..' {FF0000}By {00FFFF}Edward',-1)end
+local function msg(text)sampAddChatMessage('{FF0000}| {FFFFFF}Edward Climate '..u8:decode(text)..' {FF0000}By {00FFFF}Edward',-1)end
 local function save()
-    if not ini.save(cfg,CONFIG) then msg('Не удалось сохранить config/EdwardClimate_mobile.ini');return false end
+    if not ini.save(cfg,CONFIG) then msg('Не удалось сохранить {C0C0C0}config/EdwardClimate_mobile.ini');return false end
     return true
 end
 local function emul(id,value)
@@ -63,26 +64,28 @@ end
 local function applyWeather()
     if cfg.weather.lock then emul(152,isPlayerInWorld(interior) and cfg.weather.value or actual.weather)end
 end
+-- Never cancel the initial server sync. Cancelling SetPlayerTime on spawn
+-- triggers repeated stats requests. Reapply local overrides outside the RPC.
 function se.onSetWeather(id)
     if applying then return end
     actual.weather=id
-    if cfg.weather.lock and isPlayerInWorld(interior) then return false end
+    if cfg.weather.lock then refresh=true end
 end
 function se.onSetPlayerTime(hour,minute)
     if applying then return end
     actual.time=hour
-    if cfg.time.lock and isPlayerInWorld(interior) then return false end
+    if cfg.time.lock then refresh=true end
 end
 function se.onSetWorldTime(hour)
     if applying then return end
     actual.time=hour
-    if cfg.time.lock and isPlayerInWorld(interior) then return false end
+    if cfg.time.lock then refresh=true end
 end
 function se.onConnectionClosed()actual={time=nil,weather=nil}end
 function se.onConnectionLost()actual={time=nil,weather=nil}end
 function se.onSetInterior(id)
     interior=id
-    -- Apply on the next main-loop tick, after the game's interior update.
+    refresh=true
 end
 function setWorldTime(input)
     if tostring(input):lower():match('^%s*off%s*$')then
@@ -91,9 +94,9 @@ function setWorldTime(input)
         save();msg(actual.time and 'Время сервера восстановлено.' or 'Фиксация времени выключена. Ожидаю время сервера.');return
     end
     local n=validNumber(input,23)
-    if not n then msg('Использование: /st [0–23 или off]');return end
+    if not n then msg('Использование {C0C0C0}/st [0–23 или off]');return end
     cfg.time.value,cfg.time.lock=n,true
-    applyTime();save();msg(('Время %02d:00 сохранено и зафиксировано.'):format(n))
+    applyTime();save();msg(('Время {C0C0C0}%02d:00 {FFFFFF}зафиксировано.'):format(n))
 end
 function setWorldWeather(input)
     if tostring(input):lower():match('^%s*off%s*$')then
@@ -102,9 +105,9 @@ function setWorldWeather(input)
         save();msg(actual.weather and 'Погода сервера восстановлена.' or 'Фиксация погоды выключена. Ожидаю погоду сервера.');return
     end
     local n=validNumber(input,45)
-    if not n then msg('Использование: /sw [0–45 или off]');return end
+    if not n then msg('Использование {C0C0C0}/sw [0–45 или off]');return end
     cfg.weather.value,cfg.weather.lock=n,true
-    applyWeather();save();msg(('Погода %d сохранена и зафиксирована.'):format(n))
+    applyWeather();save();msg(('Погода {C0C0C0}%d {FFFFFF}зафиксирована.'):format(n))
 end
 function toggleFreezeTime()
     cfg.time.lock=not cfg.time.lock
@@ -118,9 +121,9 @@ function toggleFreezeWeather()
 end
 function main()
     repeat wait(100)until isSampAvailable()
-    for _,name in ipairs({'raknetNewBitStream','raknetBitStreamWriteInt8','raknetEmulRpcReceiveBitStream','raknetDeleteBitStream'})do
+    for _,name in ipairs({'getGameTimer','raknetNewBitStream','raknetBitStreamWriteInt8','raknetEmulRpcReceiveBitStream','raknetDeleteBitStream'})do
         if type(_G[name])~='function' then
-            msg('Не хватает функции загрузчика: '..name)
+            msg('Не хватает функции загрузчика {C0C0C0}'..name)
             return
         end
     end
@@ -130,11 +133,17 @@ function main()
     sampRegisterChatCommand('bt',toggleFreezeTime)
     sampRegisterChatCommand('bw',toggleFreezeWeather)
     save()
-    msg('Настройки загружены. /st — время, /sw — погода; off — вернуть серверные.')
+    msg('Настройки загружены. {C0C0C0}/st — время, /sw — погода, off — сброс.')
+    local last
     while true do
-        if type(getActiveInterior)=='function' then interior=getActiveInterior()end
-        applyTime()
-        applyWeather()
-        wait(500)
+        local now=getGameTimer()
+        if refresh or not last or now<last or now-last>=500 then
+            refresh=false
+            last=now
+            if type(getActiveInterior)=='function' then interior=getActiveInterior()end
+            applyTime()
+            applyWeather()
+        end
+        wait(0)
     end
 end

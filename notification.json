@@ -1,6 +1,6 @@
 {
   "enabled": true,
-  "pass": "SkinControl_1_3_2_20261214",
-  "message": "В Script Center появился SkinControl!\n\nВыбирайте скины, добавляйте их в избранное и смотрите жёлтые характеристики. Картинки уже внутри.\n\nДля установки откройте /ec → SkinControl. Меню скрипта открывается командой /ss.\n\nBy Edward | Edward Scripts",
+  "pass": "edward-climate-1.2-20261214",
+  "message": "Edward Climate 1.2\n\nИсправили ошибку, из-за которой при входе в игру несколько раз открывалась статистика игрока.\n\nЧтобы обновить скрипт, откройте /ec, выберите Edward Climate и нажмите «Обновить».\n\nBy Edward | Edward Scripts",
   "required_version": ""
 }
