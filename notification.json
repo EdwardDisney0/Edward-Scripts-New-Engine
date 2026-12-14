@@ -1,6 +1,7 @@
 {
   "enabled": true,
-  "pass": "edward-climate-1.2-20261214",
-  "message": "Edward Climate 1.2\n\nИсправили ошибку, из-за которой при входе в игру несколько раз открывалась статистика игрока.\n\nЧтобы обновить скрипт, откройте /ec, выберите Edward Climate и нажмите «Обновить».\n\nBy Edward | Edward Scripts",
+  "pass": "TreeLeaves",
+  "message": "Доступен новый скрипт Tree Leaves!\n\nСкрипт позволяет отключать и возвращать листву деревьев прямо в игровом клиенте.\n\nДоступен для ПК и Mobile в Edward Script Center.",
+  "update_url": "",
   "required_version": ""
 }
