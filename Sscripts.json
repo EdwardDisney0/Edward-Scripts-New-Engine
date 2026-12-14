@@ -288,6 +288,21 @@
   "old_file": ""
 },
     {
+  "name": "Tree Leaves Mobile By Edward",
+  "file": "Tree Leaves Mobile By Edward.lua",
+  "description": "Скрипт позволяет отключать и возвращать листву деревьев прямо в игровом клиенте. Улучшает обзор и видимость, может повысить FPS. Особенно полезен для ловцов имущества.",
+  "author": "Edward",
+  "version": "1.0",
+  "install_type": "lua",
+  "telegram": "https://t.me/edward_scripts",
+  "status": "2",
+  "delete": false,
+  "info": "Активация: /tree",
+  "hashtags": [],
+  "image": "",
+  "old_file": ""
+},
+    {
   "name": "Auto Cache Opener(АВТОМАТИЧЕСКОЕ ОТКРЫТИЕ ТАЙНИКОВ)",
   "file": "Auto Cache Opener Mobile By Edward.lua",
   "description": "Автоматическое открытие тайников и ящиков Пандоры",
