@@ -1,6 +1,6 @@
 script_name("Klad Helper")
 script_authors("Edward")
-script_version("1.3")
+script_version("1.4.1")
 
 local ev = require 'samp.events'
 local json = require 'dkjson'
@@ -14,7 +14,8 @@ local CFG_DIR   = getWorkingDirectory() .. '/config'
 local CHAT_UTF8 = false
 
 local function chat(s)
-    if CHAT_UTF8 then s = u8(s) end
+    if not s:find("By {00FFFF}Edward",1,true) then s=s.." {FF0000}By {00FFFF}Edward" end
+    if not CHAT_UTF8 then s = u8:decode(s) end
     sampAddChatMessage(s, -1)
 end
 
@@ -36,8 +37,8 @@ local function looksUtf8(s)
 end
 local function norm(s)
     s = tostring(s or "")
-    if looksUtf8(s) then
-        local ok, d = pcall(function() return u8:decode(s) end)
+    if not looksUtf8(s) then
+        local ok, d = pcall(function() return u8(s) end)
         if ok and d then return d end
     end
     return s
@@ -164,7 +165,7 @@ local confirmClear, confirmClearAt = false, 0
 local totalChestsAll, totalItemsAll = 0, 0
 local sessionChests, sessionItems   = 0, 0
 local lastChestItems = {}
-local chestSeenAt, lastItemAt, lastSaveAt = -100, 0, -100
+
 local F = {}
 
 local function clamp01(x) if x < 0 then return 0 elseif x > 1 then return 1 end return x end
@@ -505,61 +506,6 @@ imgui.OnInitialize(function()
     pcall(applyTheme)
 end)
 
-local CEF_ID, SUB_VIEW_IN, SUB_SEND, SUB_VIEW_OUT, SUB_TEXT = 220, 62, 63, 66, 84
-local TEXT_BIT_OFS  = 73
-local MIN_TEXT_SIZE = 60
-local mountainView  = 0x65
-local lastViewOpen  = { id = nil, t = -100 }
-
-local dbgOn = false
-local function dbg(m)
-    if dbgOn then chat("{FF0000}| {c0c0c0}[dbg] {FFFFFF}" .. tostring(m)) end
-end
-
-local sendWarned = false
-local function sendSelect(id)
-    dbg("send select id=" .. tostring(id) .. " view=" .. tostring(mountainView))
-    local s = tostring(id)
-    local ok, err = pcall(function()
-        local bs = raknetNewBitStream()
-        raknetBitStreamWriteInt8(bs, CEF_ID)
-        raknetBitStreamWriteInt8(bs, SUB_SEND)
-        raknetBitStreamWriteInt8(bs, mountainView)
-        raknetBitStreamWriteInt32(bs, 0)
-        raknetBitStreamWriteInt32(bs, 1)
-        raknetBitStreamWriteInt16(bs, #s)
-        raknetBitStreamWriteString(bs, s)
-        raknetSendBitStream(bs)
-        raknetDeleteBitStream(bs)
-    end)
-    if not ok and not sendWarned then
-        sendWarned = true
-        chat("{FF0000}| {FFFFFF}Klad Helper {FFFFFF}Не удалось отправить пакет: {c0c0c0}" .. tostring(err))
-    end
-end
-
-local pendingVehicles = nil
-local function startAutoSelectFiltered(vehicles)
-    if not autoSelectEnabled.v then dbg("autoselect OFF in settings"); return end
-    if not isKladChest then dbg("not klad chest"); return end
-    pendingVehicles = vehicles
-end
-
-local function processAutoSelect()
-    if not pendingVehicles then return end
-    local list = pendingVehicles
-    pendingVehicles = nil
-    dbg("autoselect start, items=" .. #list)
-    wait(cfg.startDelay)
-    for _, v in ipairs(list) do
-        local name = norm(v.title or "")
-        if itemFilter[name] ~= false then
-            sendSelect(v.id)
-            wait(cfg.pickDelay)
-        end
-    end
-end
-
 local function loadLog()
     local f = io.open(logFile, 'r')
     if f then
@@ -569,11 +515,10 @@ local function loadLog()
     return {}
 end
 
-local function saveChest(items, fromTimer)
+local function saveChest(items, merge)
     if #items == 0 then return end
 
-    local merge = fromTimer and (os.clock() - lastSaveAt) < 6
-    lastSaveAt = os.clock()
+
     if not merge then
         sessionChests = sessionChests + 1
         lastChestItems = {}
@@ -598,8 +543,10 @@ local function saveChest(items, fromTimer)
         end
     end
     local f = io.open(logFile, 'w+')
-    if f then f:write(json.encode(data, { indent = true })); f:close() end
-    if cfg.chatNotify then chat("{FF0000}| {FFFFFF}Klad Helper {FFFFFF}Сохранен клад #{c0c0c0}" .. data[date].chests_opened, -1) end
+    if not f then return end
+    f:write(json.encode(data, { indent = true }))
+    f:close()
+    if not merge and cfg.chatNotify then chat("{FF0000}| {FFFFFF}Klad Helper {FFFFFF}Сохранен клад #{c0c0c0}" .. data[date].chests_opened, -1) end
 end
 
 local function prepareDates()
@@ -625,145 +572,125 @@ local function prepareDates()
     end)
 end
 
-local function bsReset(bs)
-    if raknetBitStreamResetReadPointer then pcall(raknetBitStreamResetReadPointer, bs)
-    elseif raknetBitStreamSetReadOffset then pcall(raknetBitStreamSetReadOffset, bs, 0) end
+local chest
+local function finishChest()
+    chest = nil
+    currentChestItems = {}
+    mountainMenuActive, isKladChest = false, false
 end
 
-local function bsBytes(bs)
-    local ok, s = pcall(function()
-        local ptr = raknetBitStreamGetDataPtr(bs)
-        local n   = raknetBitStreamGetNumberOfBytesUsed(bs)
-        if not ptr or not n or n <= 0 then return nil end
-        return ffi.string(ffi.cast('const char*', ffi.cast('uintptr_t', ptr)), n)
-    end)
-    return ok and s or nil
-end
-
-local function readHead(bs)
-    local raw = bsBytes(bs)
-    if raw and #raw >= 2 then
-        return raw:byte(1), raw:byte(2), raw:byte(3), raw:byte(4), #raw
-    end
-    local ok, a, b, c, d, n = pcall(function()
-        local n = raknetBitStreamGetNumberOfBytesUsed(bs)
-        bsReset(bs)
-        local function r() return (raknetBitStreamReadInt8(bs) or 0) % 256 end
-        local a, b = r(), r()
-        local c = n >= 3 and r() or nil
-        local d = n >= 4 and r() or nil
-        return a, b, c, d, n
-    end)
-    bsReset(bs)
-    if ok then return a, b, c, d, n end
-end
-
-local OFS_TRY = { TEXT_BIT_OFS, 72, 74, 80, 88, 64, 56 }
-local function decodeText(bs, nbytes)
-    local maxn = math.min(32768, math.max(1024, nbytes * 8))
-    for _, ofs in ipairs(OFS_TRY) do
-        local ok, str = pcall(function()
-            bsReset(bs)
-            raknetBitStreamIgnoreBits(bs, ofs)
-            return raknetBitStreamDecodeString(bs, maxn)
-        end)
-        if ok and type(str) == 'string' and str ~= '' and (str:find('[', 1, true) or str:find('{', 1, true)) then
-            bsReset(bs)
-            return str, ofs
-        end
-        if not ok then dbg("decode error @" .. ofs .. ": " .. tostring(str)) end
-    end
-    bsReset(bs)
-end
-
-local KNOWN_ITEMS = {}
-for _, name in ipairs(ITEMS_LIST) do KNOWN_ITEMS[name] = true end
-
-local function openMountain()
-    mountainMenuActive = true
-    chestSeenAt        = os.clock()
-    if os.clock() - lastItemAt > 3 then currentChestItems = {} end
-end
-
-local function closeMountain()
-    if mountainMenuActive and #currentChestItems > 0 then
-        saveChest(currentChestItems)
-        currentChestItems = {}
-    end
-    mountainMenuActive = false
-    isKladChest        = false
-end
-
-local function onViewState(view, flag)
-    if not view then return end
-    dbg(string.format("view 0x%02X flag 0x%02X (klad view 0x%02X)", view, flag or 0, mountainView))
-    if (flag or 0) >= 128 then
-        lastViewOpen.id, lastViewOpen.t = view, os.clock()
-        if view == mountainView then openMountain() end
-    elseif view == mountainView then
-        closeMountain()
-    end
-end
-
-local function parseVehicles(str)
-    local arr = str:match("%b[]")
-    if not arr then return nil end
-    local ok, d = pcall(json.decode, arr)
-    if not ok or type(d) ~= 'table' then return nil end
-    if type(d[1]) == 'table' and type(d[1][1]) == 'table' then d = d[1] end
-    if type(d[1]) ~= 'table' or d[1].id == nil or type(d[1].title) ~= 'string' then return nil end
-    return d
-end
-
-local function onCefText(str)
-    str = norm(str)
-    dbg("text: " .. str:sub(1, 90):gsub("%s+", " "))
-    if str:find("из клада", 1, true) then
-        isKladChest = true
-        chestSeenAt = os.clock()
+local function onCefText(s)
+    if s:find("event.setActiveView",1,true) then
+        finishChest()
         return
     end
-    local list = parseVehicles(str)
-    if not list then return end
-    if not mountainMenuActive and lastViewOpen.id and os.clock() - lastViewOpen.t < 0.5 then
-        mountainView = lastViewOpen.id
+    if not s:find("event.mountain.testDrive.",1,true) then return end
+    local arr = s:match("%b[]")
+    if not arr then return end
+    local data = json.decode(norm(arr))
+    if type(data) ~= "table" then return end
+    if s:find(".initializeText",1,true) then
+        finishChest()
+        local info = data[1]
+        if type(info) == "table" and info.title == "Клад" then
+            chest = {items={}, queue={}, next=1, saved=false}
+            mountainMenuActive, isKladChest = true, true
+        end
+    elseif chest and s:find(".addVehicles",1,true) then
+        local list = type(data[1])=="table" and data[1][1] and data[1] or data
+        for _,v in ipairs(list) do
+            local id = type(v)=="table" and tonumber(v.id)
+            if id and id>=0 and id%1==0 and type(v.title)=="string" and chest.items[id]==nil then
+                chest.items[id] = v.title
+                if autoSelectEnabled.v then table.insert(chest.queue,id) end
+            end
+        end
+    elseif chest and s:find(".removeVehicle",1,true) then
+        local id = tonumber(data[1])
+        local name = chest.items[id]
+        if not name then return end
+        chest.items[id] = false
+        saveChest({{name=name,count=1}}, chest.saved)
+        chest.saved = true
+        prepareDates()
+        for _,v in pairs(chest.items) do if v then return end end
+        finishChest()
     end
-    openMountain()
-    dbg("list items: " .. #list)
-    local known = 0
-    for _, v in ipairs(list) do
-        if KNOWN_ITEMS[norm(v.title)] then known = known + 1 end
-    end
-    isKladChest = known >= math.ceil(#list * 0.6)
-    dbg("known " .. known .. "/" .. #list .. " klad=" .. tostring(isKladChest) .. " auto=" .. tostring(autoSelectEnabled.v))
-    if isKladChest then startAutoSelectFiltered(list) end
 end
 
-local function onSendPacketKlad(id, bs)
-    if id ~= CEF_ID then return end
-    local pid, sub, a, b = readHead(bs)
-    if sub == SUB_VIEW_OUT then onViewState(a, b) end
-    bsReset(bs)
+local function sendSelect(id)
+    local msg = "mountain.testDrive.selectVehicle|" .. id
+    local bs = raknetNewBitStream()
+    local ok, result = pcall(function()
+        raknetBitStreamWriteInt8(bs,220)
+        raknetBitStreamWriteInt8(bs,18)
+        raknetBitStreamWriteInt16(bs,#msg)
+        raknetBitStreamWriteString(bs,msg)
+        raknetBitStreamWriteInt32(bs,0)
+        return raknetSendBitStream(bs)
+    end)
+    raknetDeleteBitStream(bs)
+    if not ok or result==false then
+        chat("{FF0000}| {FFFFFF}Klad Helper Не удалось забрать предмет")
+    end
 end
 
-local function onReceivePacketKlad(id, bs)
-    if id ~= CEF_ID then return end
-    local pid, sub, a, b, n = readHead(bs)
-    if sub == SUB_VIEW_IN then
-        onViewState(a, b)
-    elseif sub == SUB_TEXT and n and n >= MIN_TEXT_SIZE then
-        local near = mountainMenuActive or os.clock() - chestSeenAt < 12 or os.clock() - lastViewOpen.t < 1
-        if near then
-            local str, ofs = decodeText(bs, n)
-            dbg("84 n=" .. n .. " decoded=" .. tostring(str ~= nil) .. " ofs=" .. tostring(ofs))
-            if str then onCefText(str) end
+local function processAutoSelect()
+    local c = chest
+    if not c or not c.queue[c.next] then return end
+    if not autoSelectEnabled.v then c.queue = {}; return end
+    if c.next==1 then wait(cfg.startDelay) end
+    while c==chest and autoSelectEnabled.v and c.queue[c.next] do
+        local id = c.queue[c.next]
+        c.next = c.next+1
+        local name = c.items[id]
+        if name and itemFilter[name]~=false then
+            sendSelect(id)
+            wait(cfg.pickDelay)
         end
     end
-    bsReset(bs)
 end
 
-addEventHandler('onSendPacket', onSendPacketKlad)
-addEventHandler('onReceivePacket', onReceivePacketKlad)
+local function readEvent(bs, outgoing)
+    local function byte() return raknetBitStreamReadInt8(bs)%256 end
+    local function short() return raknetBitStreamReadInt16(bs)%65536 end
+    local sub = byte()
+    if sub==220 then sub=byte() end
+    if outgoing then
+        if sub~=18 then return end
+        local n=short()
+        if n>0 and n<=128 then return raknetBitStreamReadString(bs,n) end
+    elseif sub==17 then
+        raknetBitStreamIgnoreBits(bs,32)
+        local n=short()
+        local flag=byte()
+        if n==0 then return end
+        if flag==1 then return raknetBitStreamDecodeString(bs,n+1) end
+        if flag==0 then return raknetBitStreamReadString(bs,n) end
+    end
+end
+
+local function registerPacket(event, fallback, outgoing)
+    local function hook(id,bs)
+        if tonumber(id)~=220 then return end
+        local offset=raknetBitStreamGetReadOffset(bs)
+        raknetBitStreamSetReadOffset(bs,0)
+        local ok,s=pcall(readEvent,bs,outgoing)
+        raknetBitStreamSetReadOffset(bs,offset)
+        if not ok or type(s)~="string" then return end
+        if not outgoing then onCefText(s)
+        elseif s=="mountain.testDrive.close" then finishChest() end
+    end
+    local ok,r=pcall(require,"RakLua")
+    if ok and type(r)=="table" and RakLuaEvents and RakLuaEvents[event] then
+        local good,res=pcall(r.registerHandler,RakLuaEvents[event],hook)
+        if good and res~=false then return end
+    end
+    addEventHandler(fallback,hook)
+end
+registerPacket("INCOMING_PACKET","onReceivePacket",false)
+registerPacket("OUTGOING_PACKET","onSendPacket",true)
+
 
 local DL, OX, OY, DT = nil, 0, 0, 0.016
 local SC = 1.0
@@ -796,7 +723,7 @@ local U8C, U8N = {}, 0
 local function U(s)
     local v = U8C[s]
     if not v then
-        v = u8(s)
+        v = norm(s)
         if U8N > 1500 then U8C = {}; U8N = 0 end
         U8C[s] = v; U8N = U8N + 1
     end
@@ -1651,7 +1578,7 @@ local function drawRewards()
     if searchStr == "" and not imgui.IsItemActive() then
         TXM(752, 122, "Поиск награды...", L(.3, .7), F.reg)
     end
-    local needle = encoding.UTF8:decode(searchStr)
+    local needle = searchStr
 
     if pill("##allr", 276, 156, 150, 36, "Забрать все", Ic.check, 'green') then
         for _, name in ipairs(ITEMS_LIST) do itemFilter[name] = true end; saveFilter()
@@ -1894,41 +1821,8 @@ imgui.OnFrame(function() return showMainUI.v end,
 
 addEventHandler('onScriptTerminate', function(scr)
     local me = (script and script.this) or (thisScript and thisScript())
-    if scr == me then clearKladPickups() end
+    if scr == me then finishChest(); clearKladPickups() end
 end)
-
-local function stripColors(str) return (str:gsub("{%x%x%x%x%x%x}", "")) end
-
-function ev.onServerMessage(color, text)
-    if type(text) ~= "string" then return end
-    local clean = norm(stripColors(text))
-    if not clean:find("Добавлено в инвентарь:", 1, true) then return end
-
-    local inChest = mountainMenuActive or isKladChest or (os.clock() - chestSeenAt < 12)
-    if not inChest then return end
-
-    local patterns = {
-        'чертёж%s*"([^"]+)"%s*%((%d+)%s*шт%)',    'чертёж%s*"([^"]+)"',
-        'предмет%s*"([^"]+)"%s*%((%d+)%s*шт%)',    'предмет%s*"([^"]+)"',
-        'аксессуар%s*"([^"]+)"%s*%((%d+)%s*шт%)',  'аксессуар%s*"([^"]+)"',
-        'ларец%s*"([^"]+)"%s*%((%d+)%s*шт%)',      'ларец%s*"([^"]+)"',
-        'ящик%s*"([^"]+)"%s*%((%d+)%s*шт%)',       'ящик%s*"([^"]+)"',
-        'одежда%s*"([^"]+)"',
-        'объект%s*"([^"]+)"',
-        'тех%. тюнинг%s*"([^"]+)"',
-
-        'инвентарь:%s*[^"]-"([^"]+)"%s*%((%d+)%s*шт%)',
-        'инвентарь:%s*[^"]-"([^"]+)"',
-    }
-    for _, pat in ipairs(patterns) do
-        local name, count = clean:match(pat)
-        if name then
-            table.insert(currentChestItems, { name = name, count = tonumber(count) or 1 })
-            lastItemAt = os.clock()
-            return
-        end
-    end
-end
 
 function main()
     while not isSampAvailable() do wait(100) end
@@ -1948,7 +1842,7 @@ function main()
     end)
 
     chat(
-        "{FF0000}|{FFFF00} Klad Helper {FFFFFF}Загружен {c0c0c0}/kh {FF0000}By {00FFFF}Edward",
+        "{FF0000}| {FFFFFF}Klad Helper {FFFFFF}Загружен {c0c0c0}/kh {FF0000}By {00FFFF}Edward",
         -1
     )
 
@@ -1962,15 +1856,5 @@ function main()
         updateKladPickups()
         processAutoSelect()
 
-        if #currentChestItems > 0 then
-            local idle = os.clock() - lastItemAt
-            if (not mountainMenuActive and idle > 2.5) or idle > 8 then
-                local items = currentChestItems
-                currentChestItems = {}
-                saveChest(items, true)
-            end
-        end
-
     end
 end
-
