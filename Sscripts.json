@@ -110,7 +110,7 @@
       "file": "Klad Helper Mobile.lua",
       "description": "Автосбор призов из кладов, история наград и метки на карте, где возможно находится клад",
       "author": "Edward",
-      "version": "1.3",
+      "version": "1.4.1",
       "install_type": "moonloader",
       "telegram": "",
       "status": "0",
