@@ -1,5 +1,5 @@
 script_name('MissGuard(Мисс Охранник) Mobile')
-script_version('8.2-mobile')
+script_version('8.5')
 
 require 'lib.moonloader'
 local imgui    = require 'mimgui'
@@ -33,6 +33,7 @@ end
 local INVENT_CMD       = '/invent'
 local MAX_FEEDS        = 20
 local DIALOG_GUARD     = 1628
+local INV_TAB          = 28
 local INI_NAME         = 'MissGuard.ini'
 local STARTUP_DELAY    = 30
 local STARVE_WAIT      = 5
@@ -134,6 +135,7 @@ local satStamp = 0
 local starving = false
 local invStamp, visibleStamp, errStamp, farStamp = 0, 0, 0, 0
 local selStamp = 0
+local summonStamp, spawnOkStamp = 0, 0
 local foodStamp = 0
 local feedAck, notifStamp = 0, 0
 local dialogWant, dialogDone = nil, false
@@ -393,7 +395,7 @@ local function openMenu(needGuard, keepOpen)
 
     local t1 = clock()
     for _ = 1, 2 do
-        sendCef('requestShowingInventory|63')
+        sendCef('requestShowingInventory|' .. INV_TAB)
         if waitUntil(function() return invStamp >= t1 end, 3000) then break end
     end
     if invStamp < t1 then
@@ -508,8 +510,15 @@ local function clickMenuChoose(id, word)
         sendCef(string.format('selectSecurity|{"id":%d}', id))
         waitUntil(function() return selStamp >= t end, 1500)
         wait(350)
-        sendCef(string.format('clickOnMenu|{"id":%d}', id))
-        local done = waitUntil(function() return dialogDone end, 2500)
+        local seq0 = PK.closeSeq or 0
+        local tc = clock()
+        sendCef(string.format('clickOnMenu|{"id": %d}', id))
+        local done = waitUntil(function()
+            return dialogDone or summonStamp >= tc or (PK.closeSeq or 0) > seq0
+        end, 3500)
+        if done and not dialogDone then
+            waitUntil(function() return dialogDone end, 600)
+        end
         local closed = closeMenu()
         if not closed then break end
         if done then ok = true break end
@@ -556,7 +565,12 @@ function swapTo(target)
     end
     agentNote(6, 'Охранник призывается, это может занять до 30 секунд.')
     local deadline = clock() + 40
-    wait(1500)
+    if summonStamp >= t0 then
+        waitUntil(function() return spawnOkStamp >= t0 end, 9000)
+        wait(800)
+    else
+        wait(1500)
+    end
     while clock() < deadline do
         if not openMenu(false) then return false end
         if guard == target or errStamp >= t0 then break end
@@ -1104,6 +1118,8 @@ end
 
 local TXT_ONE_GUARD = u8:decode('одновременно')
 local TXT_FAR_GUARD = u8:decode('слишком далеко от охранника')
+local TXT_SUMMON = u8:decode('призыв личного охранника')
+local TXT_SPAWN_OK = u8:decode('успешно призван')
 
 local function parseIncoming(bs)
     local str = PK.readIn(bs)
@@ -1137,6 +1153,8 @@ local function parseIncoming(bs)
         if find(str, TXT_ONE_GUARD, 1, true) then errStamp = clock() ours = true end
         if find(str, '"type":"error"', 1, true) then notifStamp = clock() ours = true end
         if find(str, TXT_FAR_GUARD, 1, true) then farStamp = clock() ours = true end
+        if find(str, TXT_SUMMON, 1, true) then summonStamp = clock() end
+        if find(str, TXT_SPAWN_OK, 1, true) then spawnOkStamp = clock() end
     end
     do
         local ty = str:sub(1, 48):match('"type"%s*:%s*(%d+)')
@@ -1152,13 +1170,17 @@ local function parseIncoming(bs)
         handleInventory(data)
     end
 
+    if not S.hidePkts[0] then return false end
+    if busy then return isInv or ours end
+    if clock() < S.hideUntil and isInv and not find(str, '[true]', 1, true) then return true end
     return false
 end
 
 PK.onRecv = function(id, bs)
     if id ~= 220 then return end
     if not (S.scriptOn[0] or busy) then return end
-    pcall(parseIncoming, bs)
+    local ok, hide = pcall(parseIncoming, bs)
+    if ok and hide then return false end
 end
 addEventHandler('onReceivePacket', PK.onRecv)
 
