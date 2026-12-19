@@ -1,6 +1,6 @@
 script_name('Auto Cache Opener by Edward Mobile')
 script_author('Edward')
-script_version('1.2.1')
+script_version('1.3')
 require 'lib.moonloader'
 pcall(require,'RakLua')
 local encoding=require 'encoding'
