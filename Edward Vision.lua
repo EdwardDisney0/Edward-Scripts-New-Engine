@@ -2,8 +2,60 @@ local NewEngine=(function()
 local M={}
 local profiles={
 {version="4.3.0",signatures={{rva=0x4EC820,hex='e80300aa290040f9000440f9091d00f9400000b4f8120014',crosshair=false},{rva=0x4EC770,hex='015440bd024c40bd004c00bd2820201e2484221e41000054',crosshair=false},{rva=0x911574,hex='a0f104bd6ab90ab921f504bd',crosshair=false},{rva=0x959774,hex='560d01f000fd4abd68fb81522809a872d48640f9',crosshair=false},{rva=0xD6C1D8,hex='fd7bbca9f85f01a9f65702a9f44f03a9fd030091c87c185328150034084c40f9',crosshair=true},{rva=0xB39548,hex='ec3b042d0cf6030fe2830091e3430091e4030191e5e30091e10314aa06008012ea27022dff2300f9ec1f00fd19cb0894',crosshair=true}},projection=0x4EC820,farClip=0x4EC770,cameraPointer=0x2B04108,sensitivity=0xE0F4F4,distance=0xE4F078,image=0xD6C1D8,crosshairTexture=0x3B40D70,screenWidth=0x44C4440,screenHeight=0x44C4444},
-{version="4.3.3",signatures={{rva=0x809240,hex='e80300aa290040f9000440f9091d00f9400000b4f9120014',crosshair=false},{rva=0x809190,hex='015440bd024c40bd004c00bd2820201e2484221e41000054',crosshair=false},{rva=0xFB2DC4,hex='8d2c00b02ce12839892c00b04b010fb96aee43b96b6b00d01f8d0171a0f90ebd6a8906b921fd0ebd',crosshair=false},{rva=0xFFBC5C,hex='561201d0001549bd68fb81522809a872d46e46f90008211e0101271e8866a852',crosshair=false},{rva=0x142071C,hex='fd7bbca9f85f01a9f65702a9f44f03a9fd030091c87c185328150034084c40f9',crosshair=true},{rva=0x11E15E4,hex='ec3b042d0cf6030fe2830091e3430091e4030191e5e30091e10314aa06008012ea27022dff2300f9ec1f00fd43fc0894',crosshair=true}},projection=0x809240,farClip=0x809190,cameraPointer=0x3245CD8,sensitivity=0x1543EFC,distance=0x1583E90,image=0x142071C,crosshairTexture=0x42889F0,screenWidth=0x4C146C0,screenHeight=0x4C146C4}
+{version="4.3.3",signatures={{rva=0x809240,hex='e80300aa290040f9000440f9091d00f9400000b4f9120014',crosshair=false},{rva=0x809190,hex='015440bd024c40bd004c00bd2820201e2484221e41000054',crosshair=false},{rva=0xFB2DC4,hex='8d2c00b02ce12839892c00b04b010fb96aee43b96b6b00d01f8d0171a0f90ebd6a8906b921fd0ebd',crosshair=false},{rva=0xFFBC5C,hex='561201d0001549bd68fb81522809a872d46e46f90008211e0101271e8866a852',crosshair=false},{rva=0x142071C,hex='fd7bbca9f85f01a9f65702a9f44f03a9fd030091c87c185328150034084c40f9',crosshair=true},{rva=0x11E15E4,hex='ec3b042d0cf6030fe2830091e3430091e4030191e5e30091e10314aa06008012ea27022dff2300f9ec1f00fd43fc0894',crosshair=true}},projection=0x809240,farClip=0x809190,cameraPointer=0x3245CD8,sensitivity=0x1543EFC,distance=0x1583E90,image=0x142071C,crosshairTexture=0x42889F0,screenWidth=0x4C146C0,screenHeight=0x4C146C4},
+{version="Rodina v18.0.1",signatures={{rva=0x8096C0,hex='e80300aa290040f9000440f9091d00f9400000b4f9120014',crosshair=false},{rva=0x809610,hex='015440bd024c40bd004c00bd2820201e2484221e41000054',crosshair=false},{rva=0xFB3480,hex='ad2c00902c612239a92c00904b0109b96aee43b98b6c00b01f8d0171a0f908bd6ae904b921fd08bd',crosshair=false},{rva=0xFFC33C,hex='761301b0003d47bd68fb81522809a872d49e45f90008211e0101271e8866a852',crosshair=false},{rva=0x14240D0,hex='fd7bbca9f85f01a9f65702a9f44f03a9fd030091c87c185328150034084c40f9',crosshair=true},{rva=0x11E4D3C,hex='ec3b042d0cf6030fe2830091e3430091e4030191e5e30091e10314aa06008012ea27022dff2300f9ec1f00fddafc0894',crosshair=true}},projection=0x8096C0,farClip=0x809610,cameraPointer=0x3269B38,sensitivity=0x15478FC,distance=0x15A7CB8,image=0x14240D0,crosshairTexture=0x42AE3B0,screenWidth=0x4C3A080,screenHeight=0x4C3A084}
 }
+local profileFields={
+    'projection','farClip','cameraPointer','sensitivity','distance','image',
+    'crosshairTexture','screenWidth','screenHeight'
+}
+local function validRva(value)
+    return type(value)=='number' and value>=4096 and value<0x10000000 and value%4==0
+end
+local function validProfile(profile)
+    if type(profile)~='table' or type(profile.version)~='string' or
+        #profile.version==0 or #profile.version>64 or type(profile.signatures)~='table' or
+        #profile.signatures<4 or #profile.signatures>12 then return false end
+    for _,field in ipairs(profileFields)do
+        if not validRva(profile[field]) then return false end
+    end
+    local seen={}
+    local cameraChecks=0
+    for _,entry in ipairs(profile.signatures)do
+        if type(entry)~='table' or not validRva(entry.rva) or seen[entry.rva]~=nil or
+            type(entry.crosshair)~='boolean' or type(entry.hex)~='string' or
+            #entry.hex<24 or #entry.hex>256 or #entry.hex%2~=0 or
+            not entry.hex:match('^[0-9a-f]+$') then return false end
+        seen[entry.rva]=entry.crosshair
+        if not entry.crosshair then cameraChecks=cameraChecks+1 end
+    end
+    return cameraChecks>=4 and seen[profile.projection]==false and
+        seen[profile.farClip]==false and seen[profile.image]==true
+end
+local function loadProfiles()
+    local available={}
+    local path=getWorkingDirectory()..'/config/EdwardVision.engine-profiles.json'
+    local file=io.open(path,'rb')
+    if file then
+        local body=file:read(65537)
+        file:close()
+        if body and #body<=65536 then
+            local ok,document=pcall(function()return require('cjson').decode(body)end)
+            if ok and type(document)=='table' and document.schema==1 and
+                type(document.profiles)=='table' and #document.profiles<=12 then
+                for _,profile in ipairs(document.profiles)do
+                    if validProfile(profile)then
+                        available[#available+1]={profile=profile,source='file'}
+                    end
+                end
+            end
+        end
+    end
+    for _,profile in ipairs(profiles)do
+        available[#available+1]={profile=profile,source='built-in'}
+    end
+    return available
+end
 local function finite(x)return type(x)=='number' and x==x and x~=math.huge and x~=-math.huge end
 local function clamp(x,a,b)if not finite(x)then return nil end;return math.max(a,math.min(b,x))end
 local function nativeAdapter()
@@ -215,7 +267,8 @@ function M.new(adapter)
         local ok,why=E.refresh()
         if not ok then S.error=why;return nil,why end
         local selected=nil
-        for _,candidate in ipairs(profiles)do
+        for _,entry in ipairs(loadProfiles())do
+            local candidate=entry.profile
             local valid=true
             for _,entry in ipairs(candidate.signatures)do
                 if not entry.crosshair then
@@ -223,7 +276,11 @@ function M.new(adapter)
                     if not E.range(E.base+entry.rva,#expected,'x') or E.bytes(E.base+entry.rva,#expected)~=expected then valid=false;break end
                 end
             end
-            if valid then selected=candidate;break end
+            if valid then
+                selected=candidate
+                print('[Edward Vision] Engine profile: '..candidate.version..' ('..entry.source..')')
+                break
+            end
         end
         if not selected then S.error='Неподдерживаемая версия ядра: камера отключена для безопасности';return nil,S.error end
         A=selected;S.engineVersion=A.version
@@ -623,7 +680,7 @@ function M.new(imgui,cfg,cb)
                 icon(item[1],27,y+14,21,c);text(61,y+15,item[2],18,c)
                 if clicked then U.tab=i end
             end
-            text(26,H-62,'Версия 4.6.2',14,C.muted);text(26,H-37,'Автор Edward',14,C.muted)
+            text(26,H-62,'Версия 4.6.4',14,C.muted);text(26,H-37,'Автор Edward',14,C.muted)
             text(240,28,'Настройки графики',31);text(240,71,'Камера и управление',17,C.muted)
             if hit('close',W-64,20,44,44)then cb.close()end
             icon('close',W-53,31,21,C.muted)
@@ -779,7 +836,7 @@ end)()
 script_name("Edward Vision")
 script_authors("Edward")
 script_description("Настройка камеры, соотношения сторон, дальности прорисовки и чувствительности прицела.")
-script_version("4.6.2")
+script_version("4.6.4")
 
 local imgui = require 'mimgui'
 local cjson = require 'cjson'
