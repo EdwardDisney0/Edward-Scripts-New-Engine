@@ -1,6 +1,6 @@
 script_name('Edward Binder')
 script_author('Edward')
-script_version('1.7')
+script_version('1.8')
 require 'lib.moonloader'
 local ui=require 'mimgui'
 local ffi=require 'ffi'
@@ -48,7 +48,7 @@ local function load()
    v.height=clamp(tonumber(b.height) or 100,70,170)
    v.round=b.round==true
    v.scale=clamp(tonumber(b.scale) or 100,65,160)
-   v.alpha=clamp(tonumber(b.alpha) or 88,30,100)
+   v.alpha=clamp(tonumber(b.alpha) or 88,0,100)
    v.color=math.floor(clamp(tonumber(b.color) or 1,1,5));v.show=b.show~=false
    if i==1 then v.cmd='';clean.buttons[1]=v
    else clean.buttons[#clean.buttons+1]=v end
@@ -443,8 +443,9 @@ local overlay=ui.OnFrame(function()return playable() and mode~='menu' and cfg.vi
     end
    end
    local dl=ui.GetWindowDrawList();local accent=colors[b.color]
-   local fill=packed(down and 0x243A54 or 0x101C30,b.alpha/100)
-   local edge=packed(accent,moving and 1 or .72)
+   local opacity=moving and 1 or b.alpha/100
+   local fill=packed(down and 0x243A54 or 0x101C30,opacity)
+   local edge=packed(accent,moving and 1 or .72*opacity)
    if b.round then
     local center=V(x+w/2,y+h/2)
     dl:AddCircleFilled(center,w/2-s,fill,48)
@@ -452,14 +453,14 @@ local overlay=ui.OnFrame(function()return playable() and mode~='menu' and cfg.vi
    else
     dl:AddRectFilled(V(x,y),V(x+w,y+h),fill,14*s)
     dl:AddRect(V(x+s,y+s),V(x+w-s,y+h-s),edge,14*s,0,2*s)
-    dl:AddRectFilled(V(x+9*s,y+h*.31),V(x+13*s,y+h*.69),packed(accent),2*s)
+    dl:AddRectFilled(V(x+9*s,y+h*.31),V(x+13*s,y+h*.69),packed(accent,opacity),2*s)
    end
    local title=i==1 and actionKey~='ALT' and actionKey or b.name
    local avail=b.round and w*.84 or w-28*s
    local tw=ui.CalcTextSize(title).x
    if tw>avail then ui.SetWindowFontScale(s*22/(font and 36 or 16)*math.max(.56,avail/tw))end
    local text=fit(title,avail);local size=ui.CalcTextSize(text)
-   dl:AddText(V(x+(w-size.x)/2+(b.round and 0 or 4*s),y+(h-size.y)/2),packed(0xFFFFFF),text)
+   dl:AddText(V(x+(w-size.x)/2+(b.round and 0 or 4*s),y+(h-size.y)/2),packed(0xFFFFFF,opacity),text)
    finish()
   end
  end
@@ -534,7 +535,7 @@ local menu=ui.OnFrame(function()return ready and mode=='menu' end,function()
   if key(id..'plus',x+221,y,45,'+')then b[k]=math.min(max,b[k]+inc);persist()end
  end
  step('size',368,301,b.round and 'Диаметр' or 'Размер','scale',65,160,5)
- step('alpha',676,301,'Альфа','alpha',30,100,5)
+ step('alpha',676,301,'Видимость','alpha',0,100,5)
  if not b.round then
   step('width',368,355,'Ширина','width',55,165,5)
   step('height',676,355,'Высота','height',70,170,5)
