@@ -1,6 +1,6 @@
 script_name('Auto Cache Opener by Edward Mobile')
 script_author('Edward')
-script_version('1.3')
+script_version('1.3.2')
 require 'lib.moonloader'
 pcall(require,'RakLua')
 local encoding=require 'encoding'
@@ -34,6 +34,14 @@ local function loadCfg()
     pcall(createDirectory,dir)
     dirs.cfg=dir..'/EdwardCage.cfg'
     dirs.prizes=dir..'/EdwardCage_drops.log'
+    dirs.dbg=dir..'/AutoCacheOpener_dbg.log'
+    do
+        local f=io.open(dirs.dbg,'r')
+        if f then
+            local sz=f:seek('end');f:close()
+            if sz and sz>300000 then local w=io.open(dirs.dbg,'w');if w then w:close()end end
+        end
+    end
     local f=io.open(dirs.cfg,'r')
     if f then
         local isBool={}
@@ -232,14 +240,40 @@ local function onNotifyPacket(text)
     local msg=jsonStr(text,'description')
     if msg and msg~='' then pcall(onServerText,{toUtf8(msg)},'cef')end
 end
-local inv={slots={},open=false,started=false,valid=false,lastChunk=0,scanned=false}
+local inv={slots={},open=false,started=false,done=false,valid=false,lastChunk=0,scanned=false}
 local counts={}
 local keyInfo={slots=0,total=0,unknown=false}
-local ack={updated={},keyChanged=false}
+local ack={updated={},keyChanged=false,menu={}}
+local cefSeen={at=0}
+local function dbg(s)
+    if not dirs.dbg then return end
+    local f=io.open(dirs.dbg,'a')
+    if f then f:write(os.date('%H:%M:%S '),tostring(s),'\n');f:close()end
+end
+local function packetHex(bs)
+    local ok,res=pcall(function()
+        raknetBitStreamResetReadPointer(bs)
+        local n=raknetBitStreamGetNumberOfBytesUsed(bs)
+        local t={}
+        for i=1,math.min(n,160)do t[i]=string.format('%02x',raknetBitStreamReadInt8(bs)%256)end
+        return table.concat(t,' ')
+    end)
+    pcall(raknetBitStreamResetReadPointer,bs)
+    return ok and res or '?'
+end
+local function cefSub(bs)
+    local ok,v=pcall(function()
+        raknetBitStreamResetReadPointer(bs)
+        if raknetBitStreamReadInt8(bs)%256~=220 then return nil end
+        return raknetBitStreamReadInt8(bs)%256
+    end)
+    pcall(raknetBitStreamResetReadPointer,bs)
+    return ok and v or nil
+end
 local function typeEnd(id)
     local best
     for _,it in pairs(inv.slots)do
-        if it.item==id and it.hold==1 and it.time and(not best or it.time>best)then best=it.time end
+        if it.item==id and it.time and(not best or it.time>best)then best=it.time end
     end
     return best
 end
@@ -276,16 +310,20 @@ local function keyText()
 end
 local function setInvOpen(v)
     inv.open=v
-    if not v then inv.valid=false end
+    if not v then inv.valid=false;inv.started=false;inv.done=false end
 end
 local function parseInv(raw)
     local action=tonumber(raw:match('"action"%s*:%s*(%d+)'))
     local now=getGameTimer()
-    if action==1 then
-        inv.slots={};inv.started=true;inv.lastChunk=now
-    elseif action==2 then
+    if action==3 then
+        local itype=tonumber(raw:match('"type"%s*:%s*(%d+)'))
+        local slot=tonumber(raw:match('"slot"%s*:%s*(%d+)'))
+        local bits=tonumber(raw:match('"bits"%s*:%s*(%d+)'))
+        if itype==1 and slot then ack.menu[slot]=bits or 0 end
+    elseif action==0 or action==2 then
         local itype=tonumber(raw:match('"data"%s*:%s*{%s*"type"%s*:%s*(%d+)'))
         if itype~=1 then return end
+        if not inv.started then if not inv.open then inv.slots={} end;inv.started=true;inv.done=false end
         inv.lastChunk=now
         for obj in raw:gmatch('{[^{}]*}')do
             local slot=tonumber(obj:match('"slot"%s*:%s*(%d+)'))
@@ -303,6 +341,8 @@ local function parseInv(raw)
         inv.scanned=true
         recount()
         pcall(syncCooldowns)
+    elseif action==1 then
+        if inv.started then inv.done=true;inv.lastChunk=now;dbg('inventory ready, key slots='..keyInfo.slots) end
     end
 end
 local function onText(text)
@@ -352,14 +392,21 @@ local function sendCef(text)
     return ok and res~=false
 end
 function onReceivePacket(id,bs)
-    if id==32 or id==33 then setInvOpen(false);return end
+    if id==32 or id==33 then setInvOpen(false);state.ready=nil;state.sync=nil;state.checked=false;return end
     if id~=220 then return end
+    local sub=cefSub(bs)
+    if sub==143 then
+        cefSeen.at=getGameTimer()
+        dbg('IN 143: '..packetHex(bs))
+        return
+    end
     local text=readText(bs,17)
     if not text then return end
     onText(text)
     if run.hide and isInvShow(text)then return false end
 end
 function onSendPacket(id,bs)
+    if id==207 or id==200 or id==211 then state.sync=getGameTimer();return end
     if id~=220 then return end
     local text=readText(bs,18);if not text then return end
     if text=='inventoryClose' then setInvOpen(false)end
@@ -411,17 +458,21 @@ end
 local function ensureInventory()
     if inv.open then sendCef('inventoryClose');setInvOpen(false);wait(250)end
     run.hide=cfg.hidden
-    for _=1,2 do
-        inv.started=false;inv.valid=false
-        sampSendChat('/invent')
+    for attempt=1,3 do
+        if inv.open then sendCef('inventoryClose');setInvOpen(false);wait(250)end
+        inv.started=false;inv.valid=false;inv.done=false
+        dbg('inventory request '..attempt)
+        if attempt==2 and not run.hide then sampSendChat('/invent')else sendCef('mobileHud.openInventory')end
         local t0=getGameTimer()
-        while getGameTimer()-t0<4000 do
+        while getGameTimer()-t0<3500 do
             wait(25)
             if run.stop then return false,'stop' end
-            if inv.started and inv.open and getGameTimer()-inv.lastChunk>350 and next(inv.slots)then
-                inv.valid=true;return true
+            if inv.started and inv.open and(inv.done or getGameTimer()-inv.lastChunk>750)then
+                state.checked=true;state.timeouts=0
+                inv.valid=true
+                if run.hide then sendCef('onActiveViewChanged|Inventory')end
+                return true
             end
-            if inv.open and inv.valid then return true end
         end
     end
     return false,'timeout'
@@ -473,22 +524,34 @@ local function nextEvent()
     end
     return best,bid
 end
-local function openSlot(slot,t)
+local function openSlotCore(slot,t)
     local keysBefore=totals()[KEY_ID]or 0
     local cacheBefore=totals()[t.id]or 0
+    local endBefore=typeEnd(t.id)or 0
+    local namedBefore=state.named or 0
     ack.updated[slot]=nil;ack.keyChanged=false
     local function confirmed()
-        if t.need_key then
-            return (totals()[KEY_ID]or 0)<keysBefore or (ack.updated[slot]==true and ack.keyChanged)
-        end
-        return (totals()[t.id]or 0)<cacheBefore or ack.updated[slot]==true
+        if t.need_key and(totals()[KEY_ID]or 0)<keysBefore then return true end
+        if(totals()[t.id]or 0)<cacheBefore then return true end
+        if(state.named or 0)>namedBefore then return true end
+        local e=typeEnd(t.id)
+        return e~=nil and e>endBefore and e>os.time()
     end
     for attempt=1,3 do
         local it=inv.slots[slot]
         if attempt>1 and not(it and it.item==t.id)then return 'silent' end
         capture.cache=t.short;capture.cd=nil;capture.untilT=getGameTimer()+8000
-        sendCef(string.format('inventory.moveItemForce|{"slot": %d, "type": 1, "amount": 1}',slot))
-        local deadline,cdAt=getGameTimer()+3000,nil
+        ack.menu[slot]=nil;cefSeen.at=0
+        sendCef(string.format('rightClickOnBlock|{"slot": %d, "type": 1}',slot))
+        local menuEnd=getGameTimer()+1200
+        while getGameTimer()<menuEnd and not ack.menu[slot]do
+            if run.stop then return 'stop' end
+            if not inv.open then return 'closed' end
+            wait(10)
+        end
+        sendCef(string.format('clickOnButton|{"type": 1,"slot": %d, "action": 1}',slot))
+        local sentAt=getGameTimer()
+        local deadline,cdAt=sentAt+3000,nil
         while getGameTimer()<deadline do
             if confirmed()then return 'ok' end
             if capture.cd then
@@ -497,11 +560,25 @@ local function openSlot(slot,t)
             end
             if run.stop then return 'stop' end
             if not inv.open then return 'closed' end
+            if cefSeen.at>=sentAt and cefSeen.at>0 and getGameTimer()-cefSeen.at>900 then break end
             wait(10)
         end
+        if confirmed()then return 'ok' end
         if capture.cd then return 'cooldown' end
+        if cefSeen.at>0 then
+            local okInv,why=ensureInventory()
+            if not okInv then return why=='stop' and 'stop' or 'closed' end
+            if confirmed()then return 'ok' end
+            local e=typeEnd(t.id)
+            if e and e>os.time()then capture.cd=e+1-os.time();return 'cooldown' end
+        end
     end
     return 'silent'
+end
+local function openSlot(slot,t)
+    local res=openSlotCore(slot,t)
+    dbg(string.format('open slot=%d item=%d -> %s',slot,t.id,tostring(res)))
+    return res
 end
 local function jobBody(mode)
     run.done,run.total,run.cur=0,0,''
@@ -515,9 +592,12 @@ local function jobBody(mode)
     end
     local okInv,why=ensureInventory()
     if not okInv then
+        if run.hide then closeInv()end
         if why~='stop' then
+            state.timeouts=(state.timeouts or 0)+1
+            dbg('inventory timeout '..state.timeouts)
             toast('Не удалось открыть инвентарь (/invent). Попробуйте открыть его вручную','error')
-            state.holdUntil=getGameTimer()+120000
+            state.holdUntil=getGameTimer()+(state.timeouts==1 and 15000 or 120000)
         end
         return
     end
@@ -533,7 +613,7 @@ local function jobBody(mode)
         sleepStop(200);finishInv()
         return
     end
-    local plan,missing,noKey={},{},{}
+    local plan,missing,noKey,onCd={},{},{},{}
     local hadGroup=false
     local function skipType(t)
         if t.need_key then cfg.nextAt[t.id]=nil;dirs.dirty=true
@@ -543,7 +623,10 @@ local function jobBody(mode)
         if due(t)then
             if t.need_key then hadGroup=true end
             local slots=findSlots(t.id)
+            local cdEnd=typeEnd(t.id)
             if #slots==0 then missing[#missing+1]=t.short;skipType(t)
+            elseif cdEnd and cdEnd>now then
+                onCd[#onCd+1]=t.short;cfg.nextAt[t.id]=cdEnd+1;state.span[t.id]=cdEnd+1-now;dirs.dirty=true
             elseif t.need_key and keyInfo.slots==0 then noKey[#noKey+1]=t.short;skipType(t)
             else
                 local left=t.max_count
@@ -561,8 +644,9 @@ local function jobBody(mode)
     end
     if #noKey>0 then toast('Нет ключа (ID '..KEY_ID..')! Не открыты: '..table.concat(noKey,', '),'error')end
     if #missing>0 then toast('Нет в инвентаре: '..table.concat(missing,', '),'error')end
+    if #onCd>0 and mode~='auto' then toast('Ещё КД: '..table.concat(onCd,', '),'info')end
     if #plan==0 then
-        toast('Нечего открывать','error')
+        if #onCd==0 then toast('Нечего открывать','error')end
         closeGroup()
         sleepStop(200);finishInv()
         return
@@ -625,6 +709,7 @@ local function jobBody(mode)
 end
 local function startJob(mode)
     if run.active then toast('Уже работает. Нажмите «Остановить»','error');return end
+    dbg('start '..mode)
     run.active=true;run.stop=false
     lua_thread.create(function()
         local ok,err=pcall(jobBody,mode)
@@ -642,17 +727,35 @@ local function stopAll()
     cfg.auto=false;dirs.dirty=true
     if run.active then run.stop=true;toast('Останавливаю...','info')end
 end
+local function activeFlag(fn)
+    if type(fn)~='function' then return false end
+    local ok,v=pcall(fn)
+    return ok and (v==true or v==1)
+end
 local function autoTick()
-    if not cfg.auto or run.active or getGameTimer()<state.holdUntil then return end
+    if not cfg.auto or run.active then return end
+    local now=getGameTimer()
+    local spawned=activeFlag(sampIsLocalPlayerSpawned) or (state.sync and now-state.sync<3000)
+    if not spawned then
+        state.ready=nil
+        return
+    end
+    if not state.ready then
+        state.ready=now+8000
+        dbg('spawn detected')
+    end
+    if now<state.ready or now<state.holdUntil then return end
+    local blocked=inv.open and 'inventory' or activeFlag(sampIsDialogActive) and 'dialog'
+        or (not cfg.hidden and activeFlag(sampIsChatInputActive)) and 'chat'
+    if blocked then
+        if state.blocked~=blocked then dbg('waiting: '..blocked) end
+        state.blocked=blocked
+        return
+    end
+    state.blocked=nil
     local n=nextEvent()
-    if not n or n>os.time()then return end
-    local busy=false
-    pcall(function()
-        busy=(sampIsLocalPlayerSpawned and not sampIsLocalPlayerSpawned())
-            or (sampIsDialogActive and sampIsDialogActive())
-            or (sampIsChatInputActive and sampIsChatInputActive())
-    end)
-    if not busy then startJob('auto')end
+    if n and n<=os.time() then startJob('auto')
+    elseif not state.checked then startJob('scan') end
 end
 local IMAGES={
 ['b_close']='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',
@@ -1115,7 +1218,8 @@ function main()
     loadPrizes()
     sampRegisterChatCommand('cache',function()menu[0]=not menu[0]end)
     chat('{FF0000}|{FFFFFF} Cache загружен {c0c0c0}/cache  {FF0000}By {00FFFF}Edward')
-    state.holdUntil=getGameTimer()+10000
+    dbg('1.3.2 auto='..tostring(cfg.auto))
+    state.holdUntil=getGameTimer()+3000
     local lastSave=0
     while true do
         wait(200)
