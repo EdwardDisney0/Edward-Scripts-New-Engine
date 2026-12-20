@@ -352,7 +352,7 @@
     "file": "Edward Binder.lua",
     "description": "Удобный биндер с возможностью создания собственных кнопок на экране и повторной активации игровых триггеров.",
     "author": "Edward",
-    "version": "1.6",
+    "version": "1.7",
     "install_type": "moonloader",
     "telegram": "https://t.me/edward_scripts",
     "delete": false,

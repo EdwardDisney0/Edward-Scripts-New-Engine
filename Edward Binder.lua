@@ -1,6 +1,6 @@
 script_name('Edward Binder')
 script_author('Edward')
-script_version('1.6')
+script_version('1.7')
 require 'lib.moonloader'
 local ui=require 'mimgui'
 local ffi=require 'ffi'
@@ -109,16 +109,6 @@ local function move()
  cfg.visible=true;mode='move';queue={};persist()
 end
 local actionKey='ALT'
-local logPath=getWorkingDirectory()..'/config/EdwardBinder.log'
-local function record(event)
- local f=io.open(logPath,'ab')
- if not f then return end
- if (f:seek('end') or 0)>131072 then
-  f:close();os.remove(logPath..'.old');os.rename(logPath,logPath..'.old')
-  f=io.open(logPath,'ab');if not f then return end
- end
- f:write(os.date('%Y-%m-%d %H:%M:%S '),event,'\n');f:close()
-end
 local points,lastTouch,prompt,pending={},nil,false,nil
 local lastAction=-2000
 local missed
@@ -147,7 +137,7 @@ end
 local syncAvailable=false
 local function pickupEvents()
  local ok,ev=pcall(require,'samp.events')
- if not ok or type(ev)~='table' then record('no pickup events');return end
+ if not ok or type(ev)~='table' then return end
  ev.onCreatePickup=function(id,model,kind,p)
   if p then points[id]={x=p.x,y=p.y,z=p.z} end
  end
@@ -158,7 +148,6 @@ local function pickupEvents()
  ev.onSendPickedUpPickup=function(id)
   if not pending and id>=0 and id<4096 then
    local t=now()
-   if not lastTouch or lastTouch.id~=id or t-lastTouch.at>1200 then record('entered pickup '..id) end
    lastTouch={id=id,pos=position(),at=t}
   end
  end
@@ -224,7 +213,6 @@ local function updatePrompt(text)
  local k=text:sub(p):match("%[%s*[\"']([%w_%-]+)[\"']%s*,")
  actionKey=k and #k<=32 and k or 'ALT'
  prompt=true;missed=nil
- record('prompt '..actionKey)
 end
 local function receive(id,bs)
  if id==32 or id==33 then clearPoint();return end
@@ -257,7 +245,6 @@ local function listen()
  _G.onReceivePacket=receive
 end
 local function alt()
- record('tap '..actionKey)
  local bs=raknetNewBitStream()
  if not bs then return false end
  local ok,res=pcall(function()
@@ -270,7 +257,6 @@ local function alt()
   return raknetSendBitStream(bs)
  end)
  raknetDeleteBitStream(bs)
- record((ok and res~=false and 'sent ' or 'send_failed ')..actionKey)
  return ok and res~=false
 end
 local function playable()
@@ -281,25 +267,23 @@ end
 local function syncNow()
  if type(sampForceOnfootSync)=='function' then pcall(sampForceOnfootSync) end
 end
-local function endAction(reason)
+local function endAction()
  local p=pending
  pending=nil
  if p and p.phase=='outside' then syncNow() end
- if reason then record(reason..' '..tostring(p and now()-p.started or 0)..'ms') end
 end
 
 local function reenter(p)
  if not syncAvailable then
-  endAction('no onfoot sync');return alt()
+  endAction();return alt()
  end
  p.phase='outside';p.at=now();p.count=0;p.again=false
  p.deadline=p.at+(p.slow and 1200 or 680)
- record(p.slow and 'reenter extended' or 'reenter fast')
  syncNow()
  return true
 end
 local function usePrompt()
- endAction(pending and 'prompt ready' or nil)
+ endAction()
  prompt=false
  lastAction=now()
  local result=alt()
@@ -310,8 +294,8 @@ local function startAction()
  if pending or now()-lastAction<320 then return true end
  lastAction=now()
  if prompt then return usePrompt() end
- if not syncAvailable then record('missing events');return alt() end
- if recent() and motion.kind=='vehicle' then record('vehicle: direct');return alt() end
+ if not syncAvailable then return alt() end
+ if recent() and motion.kind=='vehicle' then return alt() end
  pending={phase='observe',started=now()}
  if motion.kind~='foot' or not recent() then syncNow() end
  return true
@@ -320,21 +304,19 @@ local function stepAction()
  local p=pending
  if not p then return end
  if p.cancel or p.dialog or not playable() or mode~='play' or not cfg.visible then
-  endAction(p.dialog and 'dialog opened' or 'interaction cancelled');return
+  endAction();return
  end
  if p.phase=='observe' then
   if prompt then return usePrompt() end
   if not recent() or motion.kind~='foot' then
    if now()-p.started<220 then return end
-   record('no fresh onfoot event, mode='..motion.kind)
   end
   p.pos=position()
   if not p.pos or motion.kind=='vehicle' then
-   endAction('no foot position: direct');return alt()
+   endAction();return alt()
   end
   p.id=nearest(p.pos)
   p.slow=missed and now()-missed.at<12000 and distance(missed.pos,p.pos)<2.25 or false
-  record('standing source='..(recent() and motion.kind or 'coords')..' pickup='..tostring(p.id))
   if p.id and not (lastTouch and lastTouch.id==p.id and now()-lastTouch.at<300) then
    p.phase='pickup';p.at=now()
    if requestPoint(p.id) then return end
@@ -342,7 +324,7 @@ local function stepAction()
   return reenter(p)
  end
  local pos=position()
- if distance(pos,p.pos)>1.44 then endAction('movement cancelled');return end
+ if distance(pos,p.pos)>1.44 then endAction();return end
  if prompt then
   usePrompt()
   return
@@ -355,20 +337,18 @@ local function stepAction()
   if elapsed>=leave or elapsed<0 then
    p.phase='return';p.at=now()
    syncNow()
-   record('reenter return sync='..p.count)
   elseif elapsed>=(p.slow and 500 or 160) and not p.again then
    p.again=true;syncNow()
   end
  elseif p.phase=='return' then
   if elapsed>=(p.returned and 60 or 200) then
    if not p.returned then syncNow() end
-   record('return observed='..tostring(p.returned==true))
    p.phase='wait';p.at=now()
    if p.id and nearest(pos)==p.id then requestPoint(p.id) end
   end
  elseif p.phase=='wait' and elapsed>=(p.slow and 1100 or 520) then
   missed={pos=p.pos,at=now()}
-  endAction('no prompt after return')
+  endAction()
   lastAction=now()
   alt()
  end
@@ -586,7 +566,6 @@ function main()
  repeat wait(100) until isSampAvailable()
  pcall(createDirectory,getWorkingDirectory()..'/config')
  cfg=load();close();listen();pickupEvents();ready=true
- record('started 1.6')
  sampRegisterChatCommand('butreload',function() thisScript():reload() end)
  sampRegisterChatCommand('but',function() if mode=='play' then edit(1) else persist();close()end end)
  sampRegisterChatCommand('butlock',function()persist();close()end)
@@ -597,15 +576,14 @@ function main()
  while true do
   wait(0)
   if pending then
-   local ok,err=pcall(stepAction)
-   if not ok then endAction();record('interaction error '..tostring(err)) end
+   local ok=pcall(stepAction)
+   if not ok then endAction() end
   end
   local i=queue[1]
   if i then
    queue[1]=nil
    if playable() then
     local ok,result=pcall(execute,i)
-    if i~=1 then record('button '..i..((ok and result~=false) and ' sent' or ' failed'))end
     if not ok or result==false then chat('Не удалось выполнить',cfg.buttons[i].name) end
    end
   end
