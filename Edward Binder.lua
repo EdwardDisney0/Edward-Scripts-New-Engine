@@ -1,6 +1,6 @@
 script_name('Edward Binder')
 script_author('Edward')
-script_version('1.5')
+script_version('1.6')
 require 'lib.moonloader'
 local ui=require 'mimgui'
 local ffi=require 'ffi'
@@ -38,20 +38,20 @@ local function load()
   os.rename(path,path..'.bad')
   return defaults()
  end
- local clean=defaults();clean.visible=t.visible~=false
+ local clean={visible=t.visible~=false,buttons={newButton('ALT','',1)}}
  for i,b in ipairs(t.buttons)do
   if type(b)=='table' and type(b.name)=='string' and type(b.cmd)=='string' then
    local v=newButton(b.name,b.cmd,i)
    v.x=clamp(tonumber(b.x) or v.x,0,1);v.y=clamp(tonumber(b.y) or v.y,0,1)
-   if i==3 and v.cmd=='/usedrug' then v.cmd='/usedrugs' end
+   if v.name=='Наркотики' and v.cmd=='/usedrug' then v.cmd='/usedrugs' end
    v.width=clamp(tonumber(b.width) or 100,55,165)
    v.height=clamp(tonumber(b.height) or 100,70,170)
    v.round=b.round==true
    v.scale=clamp(tonumber(b.scale) or 100,65,160)
    v.alpha=clamp(tonumber(b.alpha) or 88,30,100)
    v.color=math.floor(clamp(tonumber(b.color) or 1,1,5));v.show=b.show~=false
-   if i==1 then v.cmd='' end
-   clean.buttons[i]=v
+   if i==1 then v.cmd='';clean.buttons[1]=v
+   else clean.buttons[#clean.buttons+1]=v end
   end
  end
  return clean
@@ -566,7 +566,15 @@ local menu=ui.OnFrame(function()return ready and mode=='menu' end,function()
   if key('color'..i,548+(i-1)*50,410,43,b.color==i and 'OK' or '',c,ink) then b.color=i;persist()end
  end
  if selected~=1 and key('del',802,410,140,armed and 'Точно?' or 'Удалить',0x452C3B,0xFFA09F) then
-  if armed or b.pending then table.remove(cfg.buttons,selected);selectButton(1);persist() else armed=true end
+  if armed or b.pending then
+   local removed=table.remove(cfg.buttons,selected)
+   if removed.pending or save() then
+    selectButton(math.min(selected,#cfg.buttons))
+   else
+    table.insert(cfg.buttons,selected,removed)
+    armed=false;notice='Не удалось сохранить удаление'
+   end
+  else armed=true end
  end
  label(368,470,notice or 'Нажмите на форму для переключения',notice and 0xFFB58A or muted)
  if key('save',368,506,574,'Сохранить',mint,ink) and commit() then selectButton(selected);notice='Сохранено' end
@@ -578,7 +586,7 @@ function main()
  repeat wait(100) until isSampAvailable()
  pcall(createDirectory,getWorkingDirectory()..'/config')
  cfg=load();close();listen();pickupEvents();ready=true
- record('started 1.5')
+ record('started 1.6')
  sampRegisterChatCommand('butreload',function() thisScript():reload() end)
  sampRegisterChatCommand('but',function() if mode=='play' then edit(1) else persist();close()end end)
  sampRegisterChatCommand('butlock',function()persist();close()end)
