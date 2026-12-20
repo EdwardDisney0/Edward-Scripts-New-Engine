@@ -1,5 +1,5 @@
 script_name("Central Market")
-script_version("2.0")
+script_version("2.1")
 script_author("By Edward")
 
 require 'lib.moonloader'
@@ -120,7 +120,7 @@ local Prefs = {
     shop_name = "By Edward",
     auto_pr = { active = false, items = {} },
     dialog_delay = 150,  
-    cef_delay = 1200,
+    cef_delay = 250,
     show_float_button = true,
     float_btn_always_visible = false,
     float_btn_x = 0.012,
@@ -182,7 +182,11 @@ Prefs.auto_name = true
 Prefs.shop_name = "By Edward"
 if loaded_sets.auto_pr then Prefs.auto_pr = loaded_sets.auto_pr end
 if loaded_sets.dialog_delay then Prefs.dialog_delay = tonumber(loaded_sets.dialog_delay) or Prefs.dialog_delay end
-if loaded_sets.cef_delay then Prefs.cef_delay = tonumber(loaded_sets.cef_delay) or Prefs.cef_delay end
+do
+local savedDelay=tonumber(loaded_sets.cef_delay)
+if savedDelay and (savedDelay~=1200 or loaded_sets.cef_spacing_v2) then Prefs.cef_delay=savedDelay end
+Prefs.cef_spacing_v2=true
+end
 if loaded_sets.show_float_button ~= nil then Prefs.show_float_button = loaded_sets.show_float_button end
 if loaded_sets.float_btn_always_visible ~= nil then Prefs.float_btn_always_visible = loaded_sets.float_btn_always_visible end
 if loaded_sets.float_btn_x then Prefs.float_btn_x = tonumber(loaded_sets.float_btn_x) or Prefs.float_btn_x end
@@ -715,7 +719,7 @@ function PK.hookReceive(id, bs)
         if inventory then CM.captureShop(inventory,entry.action)end
         if type(inventory) == 'table' and tonumber(inventory.type) == 1
            and type(inventory.items) == 'table' then
-            parseMobileCEF(52, cjson.encode(inventory), entry.action)
+            parseMobileCEF(52, inventory, entry.action)
         end
     end
 end
@@ -821,7 +825,7 @@ function CM.loadIconIndex(file,path)
     return true
 end
 function CM.cachedIconPath(key,entry)
-    local dir=ROOT_DIR..'icons48_v2/'
+    local dir=ROOT_DIR..'.icons48_v2/'
     return dir..key:gsub('[^%w%.%-_]','_')..'_'..string.format('%08x',entry.crc)..'_'..tostring(entry.size)..'.png'
 end
 function CM.validCachedIcon(path)
@@ -833,7 +837,7 @@ function CM.prepareIcon(key)
     if not ent or not CM.archive or ent.method~=0 or ent.size>=262144 then CM.requested[key]='failed';return false end
     local path=CM.cachedIconPath(key,ent)
     if CM.validCachedIcon(path)then CM.ready[key]={path=path};return true end
-    local old=ROOT_DIR..'icons48_'..CM.archiveStamp..'/'..key:gsub('[^%w%.%-_]','_')..'.png'
+    local old=ROOT_DIR..'.icons48_'..CM.archiveStamp..'/'..key:gsub('[^%w%.%-_]','_')..'.png'
     if CM.validCachedIcon(old)then
         local f=io.open(old,'rb');local data=f and f:read('*a');if f then f:close()end
         if data then local out=io.open(path,'wb');if out then local ok=out:write(data);out:close();if ok then CM.ready[key]={path=path};return true end end end
@@ -849,8 +853,31 @@ function CM.prepareIcon(key)
     return false
 end
 
+function CM.hideIconCache()
+    pcall(lfs.mkdir,ROOT_DIR)
+    local function hide(dir)
+        local f=io.open(dir..'.nomedia','ab')
+        if f then f:close()end
+    end
+    hide(ROOT_DIR)
+    local legacy={}
+    for name in lfs.dir(ROOT_DIR)do
+        if name=='icons48_v2' or name:match('^icons48_%d+_%d+$')then legacy[#legacy+1]=name end
+    end
+    for _,name in ipairs(legacy)do
+        local old=ROOT_DIR..name
+        if lfs.attributes(old,'mode')=='directory' then
+            hide(old..'/')
+            if not lfs.attributes(ROOT_DIR..'.'..name)then os.rename(old,ROOT_DIR..'.'..name)end
+        end
+    end
+    local dir=ROOT_DIR..'.icons48_v2/'
+    pcall(lfs.mkdir,dir)
+    hide(dir)
+end
 function CM.initialize()
     if CM.started then return end; CM.started=true
+    pcall(CM.hideIconCache)
     lua_thread.create(function()
         for _,path in ipairs(CM.paths('items.json')) do
             local f=io.open(path,'rb')
@@ -875,7 +902,7 @@ function CM.initialize()
         end
         CM.indexReady=true
         CM.metadataReady=true
-        local dir=ROOT_DIR..'icons48_v2/'
+        local dir=ROOT_DIR..'.icons48_v2/'
         pcall(lfs.mkdir,ROOT_DIR);pcall(lfs.mkdir,dir)
         while true do
             wait(25)
@@ -1048,6 +1075,7 @@ function CM.groups(source,query,isSell,cache)
 end
 function CM.fail(state,label)
     if not state or not state.active then return end
+    print('[Central Market] stage='..tostring(state.stage)..' error='..tostring(label))
     state.active=false;state.stage='error';state.error=label
     if state==RunState.inventory_scan and CM.stopDOM then CM.stopDOM();sendMobileCEFClose()end
     if CM.hide and CM.hide.owner==state then CM.hide.ending=CM.now()end
@@ -1925,24 +1953,31 @@ function send(value){
  var total=Math.ceil(hex.length/850);
  if(total>512){api.dispose();return;}
  finished=true;clearInterval(timer);
- for(var n=0;n<total;n++)window.cef.SendMessage('__edward_cm_dom|'+id+'|'+(n+1)+'|'+total+'|'+hex.slice(n*850,(n+1)*850),0);
+ var n=0;
+ function flush(){
+  if(window.__edwardCMReader!==api)return;
+  for(var i=0;i<4&&n<total;i++,n++)window.cef.SendMessage('__edward_cm_dom|'+id+'|'+(n+1)+'|'+total+'|'+hex.slice(n*850,(n+1)*850),0);
+  if(n<total)setTimeout(flush,20);
+ }
+ flush();
 }
 function snapshot(){
- var grids=Array.from(document.querySelectorAll('.inventory-main .inventory-grid'));
  var expected=__EDWARD_SLOTS__;
- var grid=grids.find(function(g){return g.getClientRects().length>0&&(!expected||g.querySelectorAll('.inventory-grid__grid > .inventory-item-hoc').length===expected);});
- if(!grid||grid.querySelector('.inventory-grid__loader:not(.inventory-grid__loader_invisible)'))return null;
+ var slots=Array.from(document.querySelectorAll('.inventory-main .inventory-grid__grid')).find(function(g){
+  return g.getClientRects().length&&(!expected||g.querySelectorAll(':scope > .inventory-item-hoc').length===expected);
+ });
+ if(!slots)return null;
+ var grid=slots.closest('.inventory-grid')||slots.parentElement;
  var search=grid.querySelector('.inventory-search__search-field');
  if(search&&search.value.trim())return {error:'search'};
- var slots=grid.querySelector('.inventory-grid__grid');if(!slots)return null;
  var cells=slots.querySelectorAll(':scope > .inventory-item-hoc');if(!cells.length)return null;
  var items=[];
  for(var slot=0;slot<cells.length;slot++){
-  var item=cells[slot].querySelector('.inventory-item');if(!item)return null;
+  var item=cells[slot].querySelector('.inventory-item');if(!item)continue;
   var image=item.querySelector('.inventory-item__image');
-  if(!image){if(item.classList.contains('inventory-item--hoverable'))return null;continue;}
+  if(!image)continue;
   var alt=(image.getAttribute('alt')||'').match(/^ID:\s*(\d+)$/i);
-  var src=(image.getAttribute('src')||'').match(/\/(?:\+?icons)\/\d+\/(\d+)\.[a-z]+(?:[?#].*)?$/i);
+  var src=(image.getAttribute('src')||'').split(/[?#]/)[0].split('/').pop().match(/^(\d+)/);
   var itemId=Number((alt||src||[])[1]);if(!Number.isSafeInteger(itemId)||itemId<=0)return null;
   var label=item.querySelector('.inventory-item__amount');var text=label?label.textContent.trim():'';
   var compact=text.replace(/\s/g,'');var digits=/^\d{1,3}(?:[.,]\d{3})+$/.test(compact)?compact.replace(/[.,]/g,''):compact;
@@ -1989,6 +2024,7 @@ function snapshot(){
   row.blocked=item.matches('[aria-disabled="true"], .inventory-item--disabled, .inventory-item--blackout');
   items.push(row);
  }
+ if(items.length<__CM_OCCUPIED__)return null;
  return {slots:cells.length,items:items};
 }
 function poll(){
@@ -1997,9 +2033,9 @@ function poll(){
  var value=snapshot();if(!value)return;
  var current=JSON.stringify(value);
  if(current!==previous){previous=current;stable=Date.now();return;}
- if(Date.now()-stable>=400)send(value);
+ if(Date.now()-stable>=150)send(value);
 }
-timer=setInterval(poll,100);poll();
+timer=setInterval(poll,80);poll();
 })();
 
 ]==]
@@ -2009,7 +2045,7 @@ function CM.readClientMessage(bs)
     local offset=raknetBitStreamGetReadOffset(bs)
     local ok,text=pcall(function()
         raknetBitStreamResetReadPointer(bs)
-        if raknetBitStreamReadInt8(bs)~=220 or raknetBitStreamReadInt8(bs)~=18 then return end
+        if raknetBitStreamReadInt8(bs)%256~=220 or raknetBitStreamReadInt8(bs)%256~=18 then return end
         local n=raknetBitStreamReadInt16(bs);if n<0 then n=n+65536 end
         if n<1 or n>32767 or n+4>raknetBitStreamGetNumberOfBytesUsed(bs)then return end
         return raknetBitStreamReadString(bs,n)
@@ -2024,9 +2060,10 @@ function CM.domMessage(text)
     part,total=tonumber(part),tonumber(total)
     if total<1 or total>512 or part<1 or part>total or #hex>850 or #hex%2~=0 then st.error='Повреждён ответ интерфейса';return end
     if st.total and st.total~=total then st.error='Изменилось число частей ответа';return end
+    if st.parts[part] then return end
     st.total=total;st.parts[part]=hex
-    local n=0;for i=1,total do if st.parts[i]then n=n+1 end end
-    if n==total then st.payload=table.concat(st.parts)end
+    st.received=(st.received or 0)+1
+    if st.received==total then st.payload=table.concat(st.parts)end
 end
 function CM.applyDOM(result,owner)
     if type(result)~='table'then return false,'Неверный ответ интерфейса' end
@@ -2060,7 +2097,7 @@ function CM.applyDOM(result,owner)
         inv.slots[slot]=raw
     end
     inv.maxSlots=slots;CM.inventory=inv;CM.inventoryRevision=(CM.inventoryRevision or 0)+1
-    if not owner then stock_items=CM.inventoryRows() end;state.domComplete=true
+    state.domComplete=true
     return true
 end
 function CM.pollDOM()
@@ -2096,6 +2133,9 @@ function CM.beginDOM(owner)
     local id=math.floor(CM.now()*1000)%1000000000+CM.domSerial
     CM.dom={owner=owner,id=id,parts={},started=CM.now()}
     local code=CM.domJS:gsub('__REQUEST__',tostring(id)):gsub('__EDWARD_SLOTS__',tostring(tonumber(owner and owner.expectedSlots) or 0))
+    local occupied=0
+    for _ in pairs(CM.inventory.slots)do occupied=occupied+1 end
+    code=code:gsub('__CM_OCCUPIED__',tostring(occupied))
     local sent,error=CM.bridge.execute(code)
     if not sent then CM.dom=nil;return false,'Не удалось запустить чтение CEF: '..tostring(error)end
     return true
@@ -2874,7 +2914,7 @@ imgui.OnFrame(function()return menu_open[0]and(CM.copy.stage=='choose'or CM.copy
 function ToggleMenu()
     menu_open[0] = not menu_open[0]
     if menu_open[0] then
-        if CM.inventory and not CM.inventory.saleOnly and CM.inventory.count>0 then stock_items=CM.inventoryRows();list_cache_sell.query=nil end
+        if CM.inventory and not CM.inventory.scanning and not CM.inventory.saleOnly and CM.inventory.count>0 then stock_items=CM.inventoryRows();list_cache_sell.query=nil end
         sampAddChatMessage("{FF0000}| {FFFF00} Central Market {FFFFFF}Меню открыто!", -1)
     end
 end
@@ -3007,15 +3047,16 @@ function main()
     lua_thread.create(function()
         local wait_start = 0
         while true do
-            wait(150)
+            wait(RunState.selling.active and 25 or 100)
             if RunState.selling.active then
                 if RunState.selling.stage == 'waiting_cef_data' then
                     if wait_start == 0 then wait_start = CM.now() end
                     
                     local now = CM.now()
                     local inv=CM.inventory
-                    if RunState.selling.last_packet_time > 0 and (now - RunState.selling.last_packet_time > 0.5)
-                       and inv and (not inv.maxSlots or inv.count>=inv.maxSlots) then
+                    if RunState.selling.last_packet_time > 0 and inv and PK.invOpen
+                       and ((inv.maxSlots and inv.count>=inv.maxSlots)
+                         or (not inv.maxSlots and now-RunState.selling.last_packet_time>0.5)) then
                         RunState.selling.stage = 'running'
                         wait_start = 0
                         local running=RunState.selling
@@ -3231,23 +3272,42 @@ function CM.readSaleSlots(st)
     local inv=CM.inventory
     st.expectedSlots=inv.maxSlots
     local need=false
-    for _,cfg in ipairs(st.config or {})do if cfg.plate or cfg.enchant or cfg.quality then need=true;break end end
-    for _,raw in pairs(inv.slots) do
-        if (not raw.amount or labelKind(raw.item,raw.accessory)=='Q') and tonumber(raw.available)~=0 then need=true;break end
+    local wanted={}
+    for _,cfg in ipairs(st.config or {})do
+        local id=tonumber(cfg.model_id or cfg.index)
+        if id then wanted[id]=true else need=true end
+        if cfg.plate or variantValue('enchant',cfg.enchant) or variantValue('quality',cfg.quality) then need=true end
+    end
+    for _,raw in pairs(inv.slots)do
+        if wanted[tonumber(raw.item)] and tonumber(raw.available)~=0 then
+            local kind=labelKind(raw.item,raw.accessory)
+            if kind~='S' or not raw.amount then need=true;break end
+        end
     end
     if need and CM.beginDOM(st) then
         local reader=CM.dom
-        while st.active and CM.dom==reader and not reader.payload and not reader.error and CM.now()-reader.started<12 do wait(50) end
+        while st.active and CM.dom==reader and not reader.payload and not reader.error and CM.now()-reader.started<1.6 do wait(20) end
         if CM.dom==reader then
             if st.active and reader.payload and not reader.error then
                 local bytes=reader.payload:gsub('..',function(h)return string.char(tonumber(h,16))end)
                 local ok,result=pcall(cjson.decode,bytes)
                 if ok then CM.applyDOM(result,st) end
             end
+            print('[Central Market] sale reader='..tostring(st.domComplete)..' time='..(CM.now()-reader.started))
             CM.stopDOM()
         end
     end
-    if st.active and RunState.selling==st then st.available_items=CM.inventoryRows() end
+    if st.active and RunState.selling==st then
+        if need and not st.domComplete then
+            for _,raw in pairs(inv.slots)do
+                if wanted[tonumber(raw.item)] and labelKind(raw.item,raw.accessory)~='S' and not CM.blocked(CM.row(raw,''),true) then
+                    CM.fail(st,'Не удалось проверить характеристики товара. Повторите выставление.')
+                    return
+                end
+            end
+        end
+        st.available_items=CM.inventoryRows()
+    end
 end
 
 function processSellingCoroutine()
@@ -3256,8 +3316,9 @@ function processSellingCoroutine()
     CM.readSaleSlots(selling)
     if not isCurrentSale()then return end
     local skipped=0
+    local missing={}
     sampAddChatMessage("{FF0000}| {FFFF00} Central Market {FFFFFF}Предметов в инвентаре: " .. #selling.available_items .. ". Ищем совпадения...", -1)
-    wait(1000) 
+    local nextClickAt=0
     
     local items_exhibited = 0
     local mismatch=0
@@ -3277,6 +3338,8 @@ function processSellingCoroutine()
             for _, match in ipairs(matched_slots) do
                 if not isCurrentSale() then break end
                 
+                while isCurrentSale() and CM.now()<nextClickAt do wait(20) end
+                if not isCurrentSale() then return end
                 local raw=CM.inventory and CM.inventory.slots[match.slot]
                 local fresh=raw and CM.row(raw,display_name)
                 if not fresh or fresh.model_id~=target_model_id or CM.blocked(fresh,true) or not CM.sameVariant(config_item,fresh) then
@@ -3302,10 +3365,8 @@ function processSellingCoroutine()
                     return
                 end
                 
-                local wait_time = 0
                 while isCurrentSale() and (selling.stage=='waiting_input'or selling.stage=='waiting_result')do
-                    wait(100)
-                    wait_time = wait_time + 100
+                    wait(20)
                     if CM.now()-(selling.stageAt or 0)>CM.tradeTimeout then 
                         sampAddChatMessage("{FF0000}| {FFFF00} Central Market {FFFFFF}Таймаут окна ввода цены для: " .. display_name, -1)
                         CM.fail(selling, 'Продажа: сервер не ответил за 45 секунд. Товар: '..display_name..', этап: '..tostring(selling.stage)..'. Следующий товар не отправлен.')
@@ -3316,16 +3377,20 @@ function processSellingCoroutine()
                 if not isCurrentSale()then return end
                 if selling.stage == 'next_item' then
                     items_exhibited = items_exhibited + 1
-                    wait(Prefs.cef_delay or 1200)
+                    nextClickAt=CM.now()+math.max(200,tonumber(Prefs.cef_delay) or 250)/1000
                 end
             end
         else
             skipped=skipped+1
+            missing[#missing+1]=tostring(job.id or '?')
         end
     end
     
     if isCurrentSale() then
-        if skipped>0 then sampAddChatMessage('Пропущено: '..skipped..'. Не совпали характеристики: '..mismatch..'. Нет свободного слота с товаром: '..(skipped-mismatch)..'.',-1) end
+        if skipped>0 then
+            print('[Central Market] confirmed='..items_exhibited..' skipped='..skipped..' mismatch='..mismatch..' ids='..table.concat(missing,','))
+            _G.sampAddChatMessage('{FF0000}|{FFFFFF} Central Market Выставлено '..items_exhibited..' {C0C0C0}Пропущено в списке: '..skipped..' {FF0000}By {00FFFF}Edward',-1)
+        end
         selling.stage = 'closing'
         sampAddChatMessage("{FF0000}| {FFFF00} Central Market {FFFFFF}Закрытие меню лавки...", -1)
         
@@ -3355,7 +3420,7 @@ end
 function startInventoryScan()
     CM.inventoryRevision=(CM.inventoryRevision or 0)+1
     if RunState.inventory_scan.active then return end
-    CM.resetInventory()
+    CM.inventory={slots={},observed={},count=0,scanning=true}
     RunState.inventory_scan.active = true
     RunState.inventory_scan.stage = "waiting_user"
     RunState.inventory_scan.has_received_data = false
@@ -3366,6 +3431,7 @@ function startInventoryScan()
     RunState.inventory_scan.expectedSlots=nil
     RunState.inventory_scan.complete=false
     RunState.inventory_scan.domComplete=false
+
     sampAddChatMessage("{FF0000}| {FFFF00} Central Market {FFFFFF}Открываю инвентарь для сканирования...", -1)
     menu_open[0] = false
     lua_thread.create(function()
@@ -3382,25 +3448,41 @@ function startInventoryScan()
         end
         local hidden,hideError=CM.prepareHide(RunState.inventory_scan)
         if not hidden then CM.fail(RunState.inventory_scan,hideError);return end
-        CM.issuingInventory=true;local opened,openError=pcall(sampSendChat,"/invent");CM.issuingInventory=false
-        if not opened then CM.fail(RunState.inventory_scan,tostring(openError));return end
-        local ready,why=CM.beginDOM()
-        if not ready then CM.fail(RunState.inventory_scan,why);return end
+        local opened=PK.sendCommand('mobileHud.openInventory')
+        local scan=RunState.inventory_scan
+
+        local retried=false
         local start_time = CM.now()
         while RunState.inventory_scan.active do
-            wait(150)
+            wait(25)
             local now = CM.now()
-            if RunState.inventory_scan.stage == "parsing" and RunState.inventory_scan.has_received_data then
-                if RunState.inventory_scan.domComplete and (RunState.inventory_scan.complete or not RunState.inventory_scan.expectedSlots)then
-                    finishInventoryScan()
-                    break
+            if not scan.active then return end
+            if scan.complete and PK.invOpen and CM.inventoryStats().quantityUnknown==0 then
+                print('[Central Market] inventory slots='..scan.seenCount..' time='..(now-start_time))
+                finishInventoryScan()
+                break
+            end
+            if scan.has_received_data and PK.invOpen and (scan.complete or not scan.expectedSlots) then
+                if scan.domComplete then finishInventoryScan();break end
+                if not CM.dom and now-scan.last_packet_time>0.12 then
+                    local ready,why=CM.beginDOM()
+                    if not ready then CM.fail(scan,why);return end
                 end
             end
-            if now - start_time > 30.0 then
-                sampAddChatMessage("{FF0000}| {FFFF00} Central Market {FFFFFF}Инвентарь: сканирование не завершилось за 30 секунд. Повторите обновление.", -1)
-                RunState.inventory_scan.active = false
-                menu_open[0] = true
+            if not retried and not PK.invOpen and not scan.has_received_data and (not opened or now-start_time>1.5) then
+                retried=true
+                CM.issuingInventory=true
+                pcall(sampSendChat,'/invent')
+                CM.issuingInventory=false
+            end
+            if scan.complete and PK.invOpen and now-scan.last_packet_time>2 then
+                finishInventoryScan()
                 break
+            end
+            if now-start_time>5 then
+                print('[Central Market] scan timeout slots='..scan.seenCount..' open='..tostring(PK.invOpen))
+                CM.fail(scan,'Инвентарь получен не полностью. Повторите обновление.')
+                return
             end
         end
     end)
@@ -3409,7 +3491,9 @@ end
 function finishInventoryScan()
     RunState.inventory_scan.active = false
     CM.stopDOM()
+    CM.inventory.scanning=nil
     stock_items=CM.inventoryRows()
+    if CM.hide and CM.hide.owner==RunState.inventory_scan then CM.hide.closeSent=true end
     sendMobileCEFClose()
     
     if RunState.inventory_scan.current_dialog_id then
@@ -3436,7 +3520,8 @@ function finishInventoryScan()
 end
 
 function parseMobileCEF(msgId,json_str,action)
-    local ok,data=pcall(cjson.decode,json_str)
+    local ok,data=true,json_str
+    if type(data)=='string' then ok,data=pcall(cjson.decode,data) end
     if not ok or type(data)~='table'or type(data.items)~='table'then return end
     local inventory=RunState.inventory_scan;local sale=RunState.selling
     local isPlayerInventory=tonumber(data.type)==1
@@ -3445,6 +3530,7 @@ function parseMobileCEF(msgId,json_str,action)
     if isPlayerInventory then
         CM.updateInventory(data,action)
         if inventory.active then
+
             inventory.seenSlots=inventory.seenSlots or {};inventory.seenCount=inventory.seenCount or 0
             for _,raw in pairs(data.items)do
                 local slot=type(raw)=='table'and tonumber(raw.slot)
@@ -3454,25 +3540,9 @@ function parseMobileCEF(msgId,json_str,action)
             if max then inventory.expectedSlots=max end
             inventory.complete=inventory.expectedSlots and inventory.seenCount>=inventory.expectedSlots or false
             inventory.stage='parsing';inventory.last_packet_time=CM.now();inventory.has_received_data=true
-            stock_items=CM.inventoryRows()
-        elseif menu_open[0]and not selling and not CM.inventory.saleOnly then stock_items=CM.inventoryRows()end
+        elseif menu_open[0]and not selling and not CM.inventory.scanning and not CM.inventory.saleOnly then stock_items=CM.inventoryRows()end
     end
     if selling then
-        local bySlot={};for i,it in ipairs(sale.available_items)do bySlot[it.slot]=i end
-        for _,raw in pairs(data.items)do
-            local slot=tonumber(raw.slot);local id=tonumber(raw.item)
-            if slot then
-                local index=bySlot[slot]
-                if id and id>0 then
-                    local merged={};local previous=CM.inventory and CM.inventory.slots[slot]
-                    if previous and tonumber(previous.item)==id then for k,v in pairs(previous)do merged[k]=v end end
-                    for k,v in pairs(raw)do merged[k]=v end
-                    local name=name_lookup[tostring(id)]or(CM.meta[id]and CM.meta[id].name)or('Предмет #'..id)
-                    local row=CM.row(merged,name)
-                    if index then sale.available_items[index]=row else sale.available_items[#sale.available_items+1]=row;bySlot[slot]=#sale.available_items end
-                elseif index then sale.available_items[index].amount=0;sale.available_items[index].available=0 end
-            end
-        end
         sale.last_packet_time=CM.now()
     end
 end
