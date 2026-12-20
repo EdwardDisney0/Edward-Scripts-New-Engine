@@ -373,20 +373,25 @@ function M.new(adapter)
         end
         if E.callbackError then S.error=E.callbackError end
     end
-    function S.stop()
-        if stopped then return end
-        stopped=true
+    function S.suspend()
         S.ready=false
+        S.crosshairReady=false
         S.crosshairCurrent=nil;S.crosshairPending=nil
-        if crosshairHook then crosshairHook.stop();crosshairHook=nil end
-        for i=#hooks,1,-1 do hooks[i].stop()end
-        hooks={}
         if E then
             for addr,value in pairs(originals)do
                 local current=E.float(addr)
                 if finite(current) and lastWrites[addr] and math.abs(current-lastWrites[addr])<0.00001 then E.write(addr,value)end
             end
         end
+        originals={};lastWrites={}
+    end
+    function S.stop()
+        if stopped then return end
+        stopped=true
+        S.suspend()
+        if crosshairHook then crosshairHook.stop();crosshairHook=nil end
+        for i=#hooks,1,-1 do hooks[i].stop()end
+        hooks={}
     end
     return S
 end
@@ -991,21 +996,45 @@ Crosshair.attach(imgui,cfg,engine,function()return window[0]end)
 function main()
     while not isSampAvailable() do wait(100) end
 
-    local function openMenu()window[0]=not window[0];engine.setCrosshairMenuOpen(window[0])end
+    local inactive=false
+    local path=thisScript().path
+    if type(path)~='string' or path=='' then path=getWorkingDirectory()..'/'..(thisScript().filename or 'Edward Vision.lua') end
+    local function present()
+        local file=io.open(path,'rb')
+        if not file then return false end
+        file:close()
+        return true
+    end
+    local watching=present()
+    local nextCheck,missing=0,0
+    local function openMenu()if inactive then return end;window[0]=not window[0];engine.setCrosshairMenuOpen(window[0])end
     sampRegisterChatCommand('vision',openMenu)
     sampRegisterChatCommand('vn',openMenu)
 
     applyAll()
     local ok,err=engine.start()
     if not ok then
-        sampAddChatMessage('{FF9900}[Edward Vision] {FFFFFF}'..tostring(err)..' {FF0000}By {00FFFF}Edward',-1)
+        sampAddChatMessage('{FF0000}|{FFFFFF} Edward Vision '..tostring(err)..' {FF0000}By {00FFFF}Edward',-1)
     end
 
     saveConfig()
-    sampAddChatMessage('{00D8E9}[Edward Vision] {FFFFFF}Загружен. /vision или /vn — настройки. {FF0000}By {00FFFF}Edward',-1)
+    sampAddChatMessage('{FF0000}|{FFFFFF} Edward Vision загружен {C0C0C0}/vision или /vn {FF0000}By {00FFFF}Edward',-1)
 
     while true do
         wait(0)
+        if watching and clockNow()>=nextCheck then
+            nextCheck=clockNow()+0.5
+            if present() then missing=0 else missing=missing+1 end
+            if missing>=2 then
+                inactive=true
+                window[0]=false
+                engine.setCrosshairMenuOpen(true)
+                engine.suspend()
+                saveConfig()
+                print('[Edward Vision] File removed, effects suspended until restart')
+                while true do wait(1000) end
+            end
+        end
         engine.tick()
         if savePendingAt and clockNow()>=savePendingAt then
             if not saveConfig()then savePendingAt=clockNow()+3 end

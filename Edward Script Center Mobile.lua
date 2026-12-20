@@ -1,6 +1,6 @@
 script_name("Edward Script Center Mobile")
 script_author("EdwardDisney0")
-script_version("4.1")
+script_version("4.2")
 
 require "lib.moonloader"
 local imgui = require("mimgui")
@@ -384,7 +384,7 @@ end
 encoding.default = 'CP1251'
 u8 = encoding.UTF8
 
-CURRENT_VERSION = "4.1"
+CURRENT_VERSION = "4.2"
 
 local GITHUB = {
     repo          = "EdwardDisney0/Edward-Scripts-New-Engine",
@@ -1395,7 +1395,13 @@ function loadScriptsList()
     lua_thread.create(function() loadScriptsListNow(false) end)
 end
 
+local function isVisionFile(filename)
+    local name=tostring(filename or ''):lower()
+    return name=='edward vision.lua' or name:match('^edward vision %(%d+%)%.lua$')~=nil
+end
+
 local function unloadScriptIfLoaded(filename)
+    if isVisionFile(filename) then return false end
     local ok_iter, list = pcall(script.list)
     if not ok_iter or not list then return false end
     for _, scr in ipairs(list) do
@@ -1519,6 +1525,7 @@ function downloadScript(si,isUpdate)
                 if base then for i=1,50 do removeOld(base..' ('..i..').'..ext)end end
                 local installType=si.install_type or 'moonloader'
 
+                local restartVision=false
                 if installType=='root' then
                     wait(600);sfCmd('pload '..si.file)
                 elseif installType=='cleo' then
@@ -1527,6 +1534,9 @@ function downloadScript(si,isUpdate)
                     local found=false
                     for _,scr in ipairs(script.list())do
                         local filename=scr.filename or tostring(scr.path or ''):match('([^/\\]+)$')
+                        if isVisionFile(si.file) and isVisionFile(filename) then
+                            found=true;restartVision=true;break
+                        end
                         if filename==si.file then
                             found=true;wait(0);scr:reload();break
                         end
@@ -1535,6 +1545,7 @@ function downloadScript(si,isUpdate)
                 end
                  
                 local message=(isUpdate and 'Обновлён: ' or 'Установлен: ')..name
+                if restartVision then message=message..' (после перезапуска игры)' end
                 status_text=u8(message)
                 fastMessage(message)
             end,function(err)error(tostring(err))end)
@@ -1566,7 +1577,11 @@ function deleteScript(si)
 
         if os.remove(ip.."/"..si.file) then
             deleted=true
-            sampAddChatMessage("{FF0000}|{FFFFFF} Скрипт {C0C0C0}"..si.name.."{FFFFFF} удалён",0xFFFFFF)
+            if isVisionFile(si.file) then
+                sampAddChatMessage("{FF0000}|{FFFFFF} Edward Vision удалён {C0C0C0}Перезапустите игру {FF0000}By {00FFFF}Edward",-1)
+            else
+                sampAddChatMessage("{FF0000}|{FFFFFF} Скрипт {C0C0C0}"..si.name.."{FFFFFF} удалён",0xFFFFFF)
+            end
         end
         if si.old_file and si.old_file~="" then
             if os.remove(ip.."/"..si.old_file) then
