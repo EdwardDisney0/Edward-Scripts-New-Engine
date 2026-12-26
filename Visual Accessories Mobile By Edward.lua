@@ -1,6 +1,6 @@
 script_name('Visual Accessories Mobile')
 script_author('Edward')
-script_version('1.4.4')
+script_version('1.4.5')
 require 'lib.moonloader'
 local ui,ffi=require 'mimgui',require 'ffi'
 local V=ui.ImVec2
@@ -6705,8 +6705,16 @@ end
 
 local me,emulating=nil,false
 local server,live={},{}
+function ward.livePed()
+ if attempt(sampIsLocalPlayerSpawned)==false then return end
+ local p=PLAYER_PED
+ if type(p)~='number' or p<0 or not attempt(doesCharExist,p) then return end
+ if not attempt(isCharDead,p) then return p end
+end
 local function playerId()
- local a,b=attempt(sampGetPlayerIdByCharHandle,PLAYER_PED)
+ local ped=ward.livePed()
+ if not ped then return end
+ local a,b=attempt(sampGetPlayerIdByCharHandle,ped)
  if a~=false and type(b)=='number' and b>=0 and b<65535 then return b end
  a,b=attempt(sampGetLocalPlayerId)
  local id=type(a)=='number' and a or b
@@ -7106,16 +7114,18 @@ local function inVehicle()
  return state==18 or state==19
 end
 local function camera()
- if not ward.open or not me or not (edit or ward.tab==2 or ward.tab==5) or inVehicle() then releaseCam() return end
+ if not ward.open or not me or not (edit or ward.tab==2 or ward.tab==5) then releaseCam() return end
+ local ped=ward.livePed()
+ if not ped or inVehicle() then releaseCam() return end
  local i=edit and edit.a.slot or (ward.tab==2 and ward.focus)
  local z=i and ({[0]=1,.75,.66,.05,.32,.54,.48,-.65,-.1,.33,.05,-.65,.48,-.1,.27,-.32})[i] or .08
  local feet=i==7 or i==11
  local d=(feet and 1.48 or i==9 and 2.65 or i and 1.95 or 4.5)*ward.zoom
  if feet then z=-.76 end
  if ward.picking and not edit and i then z=z-d*.108 end
- local angle=math.rad(attempt(getCharHeading,PLAYER_PED) or 0)+ward.yaw+(i==9 and math.pi or 0)
+ local angle=math.rad(attempt(getCharHeading,ped) or 0)+ward.yaw+(i==9 and math.pi or 0)
  local pitch=(ward.pitch or 0)+(feet and .41 or 0)
- local x,y,h=attempt(getCharCoordinates,PLAYER_PED)
+ local x,y,h=attempt(getCharCoordinates,ped)
  if not (x and y and h) then releaseCam() return end
  local horizontal=d*math.cos(pitch)
  local cx,cy,cz=x-horizontal*math.sin(angle),y+horizontal*math.cos(angle),h+z+d*math.sin(pitch)-.08
@@ -7871,7 +7881,6 @@ function main()
   if now>=check then
    check=now+.5
    local id=playerId()
-   if attempt(isCharDead,PLAYER_PED) or attempt(sampIsLocalPlayerSpawned)==false then id=nil end
    if id~=me then
     if id then
      if owner~=id then
@@ -7884,7 +7893,8 @@ function main()
     elseif attempt(sampGetGamestate)~=3 then server={} owner=nil early={} os.remove(equipmentPath) end
     me=id live={} spawn=me and now+1.5 or nil
    end
-   local skin=me and attempt(getCharModel,PLAYER_PED)
+   local ped=me and ward.livePed()
+   local skin=ped and attempt(getCharModel,ped)
    if skin and ward.skin and skin~=ward.skin then
     apply({},true) spawn=now+.35
    end

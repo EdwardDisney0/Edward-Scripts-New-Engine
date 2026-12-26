@@ -1,6 +1,6 @@
 script_name('Rodina Hits')
 script_author('Edward')
-script_version('7.8')
+script_version('7.9')
 local ui = require 'mimgui'
 local ev = require 'samp.events'
 local bit = require 'bit'
@@ -761,6 +761,14 @@ local function pollOwn()
     end
 end
 local function syncOwn(data)
+    -- Copy numbers only. The sync buffer belongs to the client.
+    local p=data.position
+    if p then
+        local x,y,z=tonumber(p.x),tonumber(p.y),tonumber(p.z)
+        if x and y and z and x==x and y==y and z==z and not (x==0 and y==0 and z==0) then
+            journal.ownX,journal.ownY,journal.ownZ,journal.ownAt=x,y,z,getGameTimer()
+        else journal.ownAt=nil end
+    else journal.ownAt=nil end
     if journal.armSample then journal.armSample('sync',tonumber(data.armor)) end
 end
 function ev.onSendPlayerSync(data)
@@ -3389,8 +3397,8 @@ function journal.remoteFire(id,data)
     if not gun(w) then return end
     if v and gun(v.w) then w=resolve(w,v.w) end
     local dist
-    if journal.safe(doesCharExist,PLAYER_PED) then
-        local x,y,z=getCharCoordinates(PLAYER_PED)
+    if journal.ownAt and now>=journal.ownAt and now-journal.ownAt<=1000 then
+        local x,y,z=journal.ownX,journal.ownY,journal.ownZ
         local function distance(a,c,e)
             if not x or not y or not z or not a or not c or not e or (a==0 and c==0 and e==0) then return end
             local d=math.sqrt((x-a)^2+(y-c)^2+(z-e)^2)
