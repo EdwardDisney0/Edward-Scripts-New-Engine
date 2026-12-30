@@ -3,7 +3,8 @@ local M={}
 local profiles={
 {version="4.3.0",signatures={{rva=0x4EC820,hex='e80300aa290040f9000440f9091d00f9400000b4f8120014',crosshair=false},{rva=0x4EC770,hex='015440bd024c40bd004c00bd2820201e2484221e41000054',crosshair=false},{rva=0x911574,hex='a0f104bd6ab90ab921f504bd',crosshair=false},{rva=0x959774,hex='560d01f000fd4abd68fb81522809a872d48640f9',crosshair=false},{rva=0xD6C1D8,hex='fd7bbca9f85f01a9f65702a9f44f03a9fd030091c87c185328150034084c40f9',crosshair=true},{rva=0xB39548,hex='ec3b042d0cf6030fe2830091e3430091e4030191e5e30091e10314aa06008012ea27022dff2300f9ec1f00fd19cb0894',crosshair=true}},projection=0x4EC820,farClip=0x4EC770,cameraPointer=0x2B04108,sensitivity=0xE0F4F4,distance=0xE4F078,image=0xD6C1D8,crosshairTexture=0x3B40D70,screenWidth=0x44C4440,screenHeight=0x44C4444},
 {version="4.3.3",signatures={{rva=0x809240,hex='e80300aa290040f9000440f9091d00f9400000b4f9120014',crosshair=false},{rva=0x809190,hex='015440bd024c40bd004c00bd2820201e2484221e41000054',crosshair=false},{rva=0xFB2DC4,hex='8d2c00b02ce12839892c00b04b010fb96aee43b96b6b00d01f8d0171a0f90ebd6a8906b921fd0ebd',crosshair=false},{rva=0xFFBC5C,hex='561201d0001549bd68fb81522809a872d46e46f90008211e0101271e8866a852',crosshair=false},{rva=0x142071C,hex='fd7bbca9f85f01a9f65702a9f44f03a9fd030091c87c185328150034084c40f9',crosshair=true},{rva=0x11E15E4,hex='ec3b042d0cf6030fe2830091e3430091e4030191e5e30091e10314aa06008012ea27022dff2300f9ec1f00fd43fc0894',crosshair=true}},projection=0x809240,farClip=0x809190,cameraPointer=0x3245CD8,sensitivity=0x1543EFC,distance=0x1583E90,image=0x142071C,crosshairTexture=0x42889F0,screenWidth=0x4C146C0,screenHeight=0x4C146C4},
-{version="Rodina v18.0.1",signatures={{rva=0x8096C0,hex='e80300aa290040f9000440f9091d00f9400000b4f9120014',crosshair=false},{rva=0x809610,hex='015440bd024c40bd004c00bd2820201e2484221e41000054',crosshair=false},{rva=0xFB3480,hex='ad2c00902c612239a92c00904b0109b96aee43b98b6c00b01f8d0171a0f908bd6ae904b921fd08bd',crosshair=false},{rva=0xFFC33C,hex='761301b0003d47bd68fb81522809a872d49e45f90008211e0101271e8866a852',crosshair=false},{rva=0x14240D0,hex='fd7bbca9f85f01a9f65702a9f44f03a9fd030091c87c185328150034084c40f9',crosshair=true},{rva=0x11E4D3C,hex='ec3b042d0cf6030fe2830091e3430091e4030191e5e30091e10314aa06008012ea27022dff2300f9ec1f00fddafc0894',crosshair=true}},projection=0x8096C0,farClip=0x809610,cameraPointer=0x3269B38,sensitivity=0x15478FC,distance=0x15A7CB8,image=0x14240D0,crosshairTexture=0x42AE3B0,screenWidth=0x4C3A080,screenHeight=0x4C3A084}
+{version="Rodina v18.0.1",signatures={{rva=0x8096C0,hex='e80300aa290040f9000440f9091d00f9400000b4f9120014',crosshair=false},{rva=0x809610,hex='015440bd024c40bd004c00bd2820201e2484221e41000054',crosshair=false},{rva=0xFB3480,hex='ad2c00902c612239a92c00904b0109b96aee43b98b6c00b01f8d0171a0f908bd6ae904b921fd08bd',crosshair=false},{rva=0xFFC33C,hex='761301b0003d47bd68fb81522809a872d49e45f90008211e0101271e8866a852',crosshair=false},{rva=0x14240D0,hex='fd7bbca9f85f01a9f65702a9f44f03a9fd030091c87c185328150034084c40f9',crosshair=true},{rva=0x11E4D3C,hex='ec3b042d0cf6030fe2830091e3430091e4030191e5e30091e10314aa06008012ea27022dff2300f9ec1f00fddafc0894',crosshair=true}},projection=0x8096C0,farClip=0x809610,cameraPointer=0x3269B38,sensitivity=0x15478FC,distance=0x15A7CB8,image=0x14240D0,crosshairTexture=0x42AE3B0,screenWidth=0x4C3A080,screenHeight=0x4C3A084},
+{version="Rodina v18.0.7",signatures={{rva=0x826C58,hex='e80300aa290040f9000440f9091d00f9400000b409180014',crosshair=false},{rva=0x826BA8,hex='015440bd024c40bd004c00bd2820201e2484221e41000054',crosshair=false},{rva=0xFD9B98,hex='48e11f39c801094b29e200d0ea2d00d04118211ea88900b9a80100b9680244b9ed2d00d02ce12439e92d00d04b7908b9',crosshair=false},{rva=0x10237D0,hex='566100d0005543bd68fb81522809a872d4a640f90008211e0101271e8866a852',crosshair=false},{rva=0x14730A0,hex='fd7bbca9f85f01a9f65702a9f44f03a9fd030091c87c185328150034084c40f9',crosshair=true},{rva=0x1212884,hex='ec3b042d0cf6030fe2830091e3430091e4030191e5e30091e10314aa06008012ea27022dff2300f9ec1f00fd',crosshair=true}},projection=0x826C58,farClip=0x826BA8,cameraPointer=0x1C4D148,sensitivity=0x1597874,distance=0x15F7918,image=0x14730A0,crosshairTexture=0x2D5B9B8,screenWidth=0x36E7EB0,screenHeight=0x36E7EB4}
 }
 local profileFields={
     'projection','farClip','cameraPointer','sensitivity','distance','image',
@@ -260,6 +261,40 @@ function M.new(adapter)
         original(camera,value)
         fog(camera)
     end
+    local useCameraApi=false
+    local previousFov,lastFov,lastAspect
+    local function updateCameraApi()
+        if not useCameraApi then return end
+        if S.fovEnabled and lastFov~=S.fov then
+            local ok,value=pcall(getCameraFov)
+            if ok and finite(value) and value>=5 and value<=170 then
+                previousFov=previousFov or value
+                cameraSetLerpFov(S.fov,S.fov,0,true)
+                cameraPersistFov(true)
+                lastFov=S.fov
+            end
+        elseif not S.fovEnabled and lastFov then
+            cameraPersistFov(false)
+            if previousFov then cameraSetLerpFov(previousFov,previousFov,0,true)end
+            lastFov=nil;previousFov=nil
+        end
+        for _,offset in ipairs({0x15de354,0x17fb2c4}) do
+            local address=E.base+offset
+            if S.fovEnabled then
+                rememberWrite(address,S.fov,5,170)
+            elseif originals[address] then
+                local current=E.float(address)
+                if current and lastWrites[address] and math.abs(current-lastWrites[address])<0.00001 then
+                    E.write(address,originals[address])
+                end
+                originals[address]=nil;lastWrites[address]=nil
+            end
+        end
+        if lastAspect~=S.aspect and type(setAspectRatio)=='function' and type(resetAspectRatio)=='function' then
+            if S.aspect then setAspectRatio(S.aspect)else resetAspectRatio()end
+            lastAspect=S.aspect
+        end
+    end
     function S.start()
         if S.ready then return true end
         stopped=false
@@ -300,6 +335,14 @@ function M.new(adapter)
             end
         end
         if startupError then S.error=startupError;return nil,S.error end
+        if A.version=='Rodina v18.0.7' then
+            useCameraApi=type(getCameraFov)=='function' and type(cameraSetLerpFov)=='function' and type(cameraPersistFov)=='function'
+            if not useCameraApi then S.error='Загрузчик не предоставляет API камеры';return nil,S.error end
+            S.ready=true;S.error=nil;S.crosshairReady=false
+            S.crosshairError='Замена прицела пока недоступна на Rodina v18.0.7'
+            applyGlobals()
+            return true
+        end
         local h,reason=E.hook(E.base+A.projection,'void (*)(void*, const float*)',S.projection)
         if not h then S.error=reason;return nil,reason end
         hooks[#hooks+1]=h
@@ -362,7 +405,7 @@ function M.new(adapter)
             local ok,why=E.refresh()
             if not ok then S.error=why;return end
         end
-        if S.ready then applyGlobals()end
+        if S.ready then applyGlobals();updateCameraApi()end
         local needImage=S.modernImageVerified and S.crosshairEnabled and S.crosshairRendererActive and S.crosshairReady
         if needImage and not crosshairHook and not imageInstallFailed then
             local h,why=E.hook(E.base+A.image,'void (*)(void*, void*, const float*, const float*, const float*, const float*, uint32_t)',S.image)
@@ -374,6 +417,14 @@ function M.new(adapter)
         if E.callbackError then S.error=E.callbackError end
     end
     function S.suspend()
+        if useCameraApi then
+            if lastFov then
+                cameraPersistFov(false)
+                if previousFov then cameraSetLerpFov(previousFov,previousFov,0,true)end
+            end
+            if lastAspect and type(resetAspectRatio)=='function' then resetAspectRatio()end
+            useCameraApi=false;previousFov=nil;lastFov=nil;lastAspect=nil
+        end
         S.ready=false
         S.crosshairReady=false
         S.crosshairCurrent=nil;S.crosshairPending=nil
@@ -388,10 +439,10 @@ function M.new(adapter)
     function S.stop()
         if stopped then return end
         stopped=true
-        S.suspend()
         if crosshairHook then crosshairHook.stop();crosshairHook=nil end
         for i=#hooks,1,-1 do hooks[i].stop()end
         hooks={}
+        S.suspend()
     end
     return S
 end
@@ -685,7 +736,7 @@ function M.new(imgui,cfg,cb)
                 icon(item[1],27,y+14,21,c);text(61,y+15,item[2],18,c)
                 if clicked then U.tab=i end
             end
-            text(26,H-62,'Версия 4.6.4',14,C.muted);text(26,H-37,'Автор Edward',14,C.muted)
+            text(26,H-62,'Версия 4.6.6',14,C.muted);text(26,H-37,'Автор Edward',14,C.muted)
             text(240,28,'Настройки графики',31);text(240,71,'Камера и управление',17,C.muted)
             if hit('close',W-64,20,44,44)then cb.close()end
             icon('close',W-53,31,21,C.muted)
@@ -841,7 +892,7 @@ end)()
 script_name("Edward Vision")
 script_authors("Edward")
 script_description("Настройка камеры, соотношения сторон, дальности прорисовки и чувствительности прицела.")
-script_version("4.6.4")
+script_version("4.6.6")
 
 local imgui = require 'mimgui'
 local cjson = require 'cjson'
@@ -1056,4 +1107,13 @@ function onExitScript()
 end
 function onScriptTerminate(script,quitGame)
     if script==thisScript() or quitGame==true then shutdownVision()end
+end
+
+if type(addEventHandler)=='function' then
+    addEventHandler('onScriptTerminate',function(scr,quitGame)
+        if quitGame==true or scr==thisScript() or (script and scr==script.this) then
+            shutdownVision()
+        end
+    end)
+    addEventHandler('onExitScript',shutdownVision)
 end
