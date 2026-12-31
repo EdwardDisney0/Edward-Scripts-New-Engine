@@ -1,6 +1,6 @@
 script_name('Visual Control By Edward')
 script_author('Edward')
-script_version('2.2.1')
+script_version('2.2.3')
 require 'lib.moonloader'
 local ui=require 'mimgui'
 local ffi=require 'ffi'
@@ -102,6 +102,12 @@ local builds={
   {0x125b15c,'790df897e0830191f0fbff9788b001f008c10191d3b001b0'},
   {0x1241c3c,'599401f033c343f9730a00b4489401f0e0530091e1430091001d48bd66530894'},
   id='02d0b8e1a5408c82c9080b98249da62419064dad'},
+ {'Rodina 18.0.7 / 18.0.8',0x331b668,0x2f79e0c,
+  {0x10862e0,'e00315aa0189fff021703591877afd97e10314aa9b0400941305009408231a8b009100bde00315aa0189fff0217035917e7afd97'},
+  {0x12874b4,'a80401d008212391ae0401d0ce210291c50401d0a5202091e88f02f9a80401d008212e91eeaf02f9'},
+  {0x12884c0,'c6f4f797e0830191f0fbff97880401f008a11991d30401d073721691890401f029611c91000544ad'},
+  {0x126eac0,'59e800f033bb46f9730a00b448e800f0e0530091e1430091000d4ebda5db0894e103422d08f0a752'},
+  id='840a968ca569dfb3534590ae269e200bb3928adc'},
 }
 local diag={id='unknown',kind='unavailable',match='-',blocks=0,exact='-',checks='-'}
 local function identify(header)
@@ -398,7 +404,7 @@ local function loaderInfo()
 end
 local loader='?'
 local function report()
- return table.concat({'Visual Control Mobile By Edward 2.2.1','Architecture = '..ffi.arch,'Loader = '..loader,
+ return table.concat({'Visual Control Mobile By Edward 2.2.3','Architecture = '..ffi.arch,'Loader = '..loader,
  'Game Build ID = '..diag.id,'Exact release = '..diag.exact,'Layout = '..diag.match,
  'Detection = '..diag.kind,'Checks = '..diag.checks,
  'Timecycle = '..(ready and 'OK' or reason),'Enabled = '..tostring(ready and enabled)},string.char(10))
@@ -451,7 +457,7 @@ local function panel(s)
  if button('close',634,10,110,43,'Закрыть') then close() return end
  if diagnostics or not ready then
   box(20,69,724,342,card,12)
-  txt(40,86,'Диагностика   /   Visual Control 2.2.1',white,22)
+  txt(40,86,'Диагностика   /   Visual Control 2.2.3',white,22)
   txt(40,126,ready and 'Timecycle готов' or reason,ready and mint or rgb(255,170,112),19)
   txt(40,163,'Версия игры   '..(diag.exact=='-' and 'неизвестна' or diag.exact)..'     •     '..ffi.arch,white,17)
   txt(40,194,'Профиль движка   '..diag.match..'     •     Проверки   '..diag.blocks..' / 4',white,17)
@@ -620,7 +626,7 @@ function main()
    wait(250)
   end
  end
- print('[Visual Control 2.2.1] '..diag.kind..' '..diag.match..' '..(ready and 'OK' or reason))
+ print('[Visual Control 2.2.3] '..diag.kind..' '..diag.match..' '..(ready and 'OK' or reason))
  if ready then loadProfile(0) end
  local function toggleMenu() if opened then close() else diagnostics=false opened=true end end
  sampRegisterChatCommand('vcontrol',toggleMenu)

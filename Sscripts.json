@@ -366,7 +366,7 @@
   "file": "Visual Control Mobile By Edward.lua",
   "description": "Индивидуальная настройка графики, цвета неба, воды и освещения на мобильных устройствах.",
   "author": "Edward",
-  "version": "1.0",
+  "version": "2.2.3",
   "install_type": "lua",
   "telegram": "https://t.me/edward_scripts",
   "status": "2",
